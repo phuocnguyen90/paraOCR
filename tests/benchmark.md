@@ -134,6 +134,22 @@ To compare fairly against v2.2's pre-warmed benchmarks, we ran `LightOnOCR-3-0.8
 
 ---
 
+## 7. vLLM CPU Feasibility Benchmark (Intel Core i5-12400F, 6C/12T AVX2)
+
+To evaluate whether SOTA ~1B VLM OCR models can be served reasonably on CPU without a GPU, we ran all three models inside the official `vllm/vllm-openai-cpu:latest-x86_64` Docker container (`--shm-size=2g`, `VLLM_CPU_KVCACHE_SPACE=4`, `--dtype bfloat16`, `--enforce-eager`) on an **Intel Core i5-12400F (6 cores / 12 threads, AVX2, 22 GiB RAM)** against `meddies_text_00.pdf` (1 dense Vietnamese page):
+
+| Model | Startup | Latency / Page | Throughput | Tokens (In → Out) | End-to-End Tok/s | Container RAM | vs. Warm RTX 3060 GPU |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`lightonai/LightOnOCR-3-0.8B`** | 42 s | **135.3 s** (~2.3 min) | **0.0074 p/s** | 1,646 → 813 | 6.01 tok/s | ~8.0 GiB | **~190× slower** (`1.40 p/s` GPU) |
+| **`PaddlePaddle/PaddleOCR-VL-1.6`** | 35 s | 154.9 s (~2.6 min) | 0.0065 p/s | 1,273 → 1,093 | 7.06 tok/s | 8.46 GiB | ~100–150× slower |
+| **`nvidia/Nemotron-3.5-Parse`** | 33 s | 200.7 s (~3.3 min) | 0.0050 p/s | 1,754 → 1,772 | **8.83 tok/s** | 7.84 GiB | ~110–150× slower |
+
+**Verdict:**
+- **Batch OCR on consumer AVX2 CPU via `vllm-cpu` is not practical:** All 3 models run cleanly with 0 errors and ~8 GiB RAM, but at **6–9 tok/s (2.3–3.3 min/page)** — roughly **115× slower than v2.2 CPU Tesseract (`0.85 p/s`)** and **~190× slower than a warm RTX 3060 (`1.40 p/s`)**.
+- **If you must run without an NVIDIA GPU:** Use **4-bit/8-bit GGUF via `llama.cpp` (`llama-server`)** (much faster on AVX2 CPUs and Apple Silicon Metal), or server CPUs with **Intel AMX / AVX-512 BF16** instructions.
+
+---
+
 ## 5. Reproduction Commands
 
 ```bash
