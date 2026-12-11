@@ -64,15 +64,34 @@ _WHITESPACE_RE = re.compile(r"\s+")
 
 @dataclass(slots=True)
 class FileScore:
-    """Per-file OCR evaluation metrics."""
+    """Per-file OCR evaluation metrics with category and file-format attribution."""
 
     file_name: str
+    category: str
+    file_format: str
     cer: float
     wer: float
     bag_f1: float
     ref_chars: int
     pred_chars: int
     failed: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
+class GroupScore:
+    """Aggregated metrics for one category or file format."""
+
+    group: str
+    files: int
+    failed: int
+    mean_cer: float
+    median_cer: float
+    mean_wer: float
+    median_wer: float
+    mean_bag_f1: float
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -94,10 +113,14 @@ class BenchmarkSummary:
     cer_stability_ratio: float
     wall_seconds: float | None = None
     pages_per_second: float | None = None
+    by_category: list[GroupScore] = field(default_factory=list)
+    by_format: list[GroupScore] = field(default_factory=list)
     per_file: list[FileScore] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
+        d["by_category"] = [g.to_dict() for g in self.by_category]
+        d["by_format"] = [g.to_dict() for g in self.by_format]
         d["per_file"] = [f.to_dict() for f in self.per_file]
         return d
 
@@ -142,6 +165,8 @@ def compute_file_score(
     prediction: str,
     reference: str,
     *,
+    category: str = "default",
+    file_format: str = "",
     strip_markdown: bool = True,
     failed: bool = False,
 ) -> FileScore:
@@ -170,8 +195,11 @@ def compute_file_score(
             overlap = sum((Counter(pred_words) & Counter(ref_words)).values())
             bag_f1 = (2.0 * overlap) / (len(pred_words) + len(ref_words))
 
+    fmt = file_format or (Path(file_name).suffix.lower() or "unknown")
     return FileScore(
         file_name=file_name,
+        category=category,
+        file_format=fmt,
         cer=round(cer, 4),
         wer=round(wer, 4),
         bag_f1=round(bag_f1, 4),
@@ -179,6 +207,31 @@ def compute_file_score(
         pred_chars=pred_chars,
         failed=failed,
     )
+
+
+def _aggregate_groups(scores: list[FileScore], key_fn) -> list[GroupScore]:
+    buckets: dict[str, list[FileScore]] = {}
+    for s in scores:
+        buckets.setdefault(key_fn(s), []).append(s)
+    groups: list[GroupScore] = []
+    for name in sorted(buckets):
+        items = buckets[name]
+        cers = [x.cer for x in items]
+        wers = [x.wer for x in items]
+        f1s = [x.bag_f1 for x in items]
+        groups.append(
+            GroupScore(
+                group=name,
+                files=len(items),
+                failed=sum(1 for x in items if x.failed),
+                mean_cer=round(statistics.fmean(cers), 4),
+                median_cer=round(statistics.median(cers), 4),
+                mean_wer=round(statistics.fmean(wers), 4),
+                median_wer=round(statistics.median(wers), 4),
+                mean_bag_f1=round(statistics.fmean(f1s), 4),
+            )
+        )
+    return groups
 
 
 def discover_benchmark_pairs(dataset_dir: Path, gt_dir: Path | None = None) -> list[tuple[Path, Path]]:
@@ -213,12 +266,13 @@ def evaluate_predictions(
     *,
     model: str,
     mode: str = "plain",
+    dataset_root: Path | None = None,
     strip_markdown: bool = True,
     wall_seconds: float | None = None,
     pages_per_second: float | None = None,
 ) -> BenchmarkSummary:
     """
-    Score predictions against ground truth.
+    Score predictions against ground truth with per-category and per-file-format attribution.
     Missing or failed predictions are never dropped—they are penalized as empty strings
     (matching ProtonX's evaluation protocol).
     """
@@ -235,11 +289,25 @@ def evaluate_predictions(
                 break
         if is_failed:
             failed_count += 1
+
+        category = "default"
+        if dataset_root is not None:
+            try:
+                rel_parts = doc_path.resolve().relative_to(dataset_root.resolve()).parts
+                if len(rel_parts) >= 2:
+                    category = rel_parts[0]
+            except ValueError:
+                category = doc_path.parent.name or "default"
+        elif doc_path.parent.name:
+            category = doc_path.parent.name
+
         scores.append(
             compute_file_score(
                 doc_path.name,
                 pred_text,
                 ref_text,
+                category=category,
+                file_format=doc_path.suffix.lower() or "unknown",
                 strip_markdown=strip_markdown,
                 failed=is_failed,
             )
@@ -266,6 +334,8 @@ def evaluate_predictions(
         cer_stability_ratio=round(stability, 2),
         wall_seconds=round(wall_seconds, 3) if wall_seconds is not None else None,
         pages_per_second=round(pages_per_second, 3) if pages_per_second is not None else None,
+        by_category=_aggregate_groups(scores, lambda x: x.category),
+        by_format=_aggregate_groups(scores, lambda x: x.file_format),
         per_file=scores,
     )
 
@@ -315,12 +385,31 @@ def format_leaderboard_markdown(
     return "\n".join(lines)
 
 
+def format_group_breakdown_markdown(groups: list[GroupScore], heading: str) -> str:
+    """Format per-category or per-file-format WER/CER/bagF1 attribution table."""
+    if not groups:
+        return ""
+    lines = [
+        f"### {heading}",
+        "| Group | Files | Failed | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for g in groups:
+        lines.append(
+            f"| `{g.group}` | {g.files} | {g.failed} | {g.mean_cer:.3f} | "
+            f"{g.median_cer:.3f} | {g.mean_wer:.3f} | {g.median_wer:.3f} | {g.mean_bag_f1:.3f} |"
+        )
+    return "\n".join(lines)
+
+
 def run_benchmark(
     dataset_dir: Path,
     *,
     gt_dir: Path | None = None,
     model: str = "lighton-0.8b",
     mode: str = "plain",
+    custom_prompt: str | None = None,
+    temperature: float = 0.2,
     base_url: str = "http://127.0.0.1:8000/v1",
     api_key: str = "EMPTY",
     concurrency: int = 16,
@@ -347,6 +436,7 @@ def run_benchmark(
             preds,
             model=resolved_model,
             mode=mode,
+            dataset_root=dataset_dir,
             strip_markdown=strip_markdown,
         )
 
@@ -367,6 +457,8 @@ def run_benchmark(
                 api_key=api_key,
                 model=resolved_model,
                 mode=mode,  # type: ignore[arg-type]
+                custom_prompt=custom_prompt,
+                temperature=temperature,
                 concurrency=concurrency,
             ),
             vllm=vllm or VLLMServerConfig(),
@@ -379,6 +471,7 @@ def run_benchmark(
         preds,
         model=resolved_model,
         mode=mode,
+        dataset_root=dataset_dir,
         strip_markdown=strip_markdown,
         wall_seconds=stats.wall_seconds,
         pages_per_second=stats.pages_per_second,

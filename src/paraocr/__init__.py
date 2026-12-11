@@ -4,8 +4,10 @@ from .benchmark import (
     PROTONX_2026_BASELINES,
     BenchmarkSummary,
     FileScore,
+    GroupScore,
     compute_file_score,
     evaluate_predictions,
+    format_group_breakdown_markdown,
     format_leaderboard_markdown,
     run_benchmark,
 )
@@ -56,8 +58,10 @@ __all__ = [
     "PROTONX_2026_BASELINES",
     "BenchmarkSummary",
     "FileScore",
+    "GroupScore",
     "compute_file_score",
     "evaluate_predictions",
+    "format_group_breakdown_markdown",
     "format_leaderboard_markdown",
     "run_benchmark",
 ]

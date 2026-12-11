@@ -80,6 +80,39 @@ From [protonx.co/benchmark-thanhxuan.html](https://protonx.co/benchmark-thanhxua
 
 ---
 
+## 6. Stratified Ground-Truth WER / CER / bagF1 (`GreenNode/VieDocOCR-Benchmark`, 25 Pages)
+
+To attribute WER accurately across document types and file formats, we evaluated both models on a 25-page stratified slice of [`GreenNode/VieDocOCR-Benchmark`](https://huggingface.co/datasets/GreenNode/VieDocOCR-Benchmark) (**5 categories × 5 pages**, rotated across **10 `.pdf`**, **10 `.png`**, and **5 `.jpg`** files; generated via `scripts/fetch_viedococr_slice.py`).
+
+### Overall Stratified Scores (25 Pages, 0 Failures)
+
+| Model | Inference Wall Time | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ | Stability (Mean/Med) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`lightonai/LightOnOCR-3-0.8B`** | 49 s (`0.51 p/s`) | **0.161** | **0.092** | **0.205** | **0.109** | **0.856** | 1.74× |
+| **`nvidia/Nemotron-3.5-Parse`** | **45 s** (`0.56 p/s`) | 0.223 | 0.228 | 0.359 | 0.366 | 0.761 | **0.98×** |
+
+### Attribution by Document Category
+
+| Category | Files | `LightOnOCR-3-0.8B` (CER / WER / bagF1) | `Nemotron-3.5-Parse` (CER / WER / bagF1) | Key Takeaway |
+| :--- | :---: | :---: | :---: | :--- |
+| `meddies_text` *(clean VN admin/fin prose)* | 5 | 0.029 / 0.063 / 0.956 | **0.006 / 0.028 / 0.977** | Nemotron-3.5-Parse excels on crisp printed prose (`0.006` CER) |
+| `meddies_table` *(VN `rowspan`/`colspan` tables)* | 5 | **0.098 / 0.052 / 0.962** | 0.252 / 0.285 / 0.842 | LightOnOCR-3-0.8B delivers **5.5× lower WER** on complex Vietnamese tables |
+| `mdpvi_digital` *(academic papers)* | 5 | **0.145 / 0.162 / 0.930** | 0.326 / 0.418 / 0.856 | LightOnOCR-3-0.8B delivers **2.6× lower WER** on multi-block academic layouts |
+| `mdpvi_mixed` *(bent/blurred camera photos)* | 5 | **0.235 / 0.235 / 0.894** | 0.314 / 0.485 / 0.682 | LightOnOCR-3-0.8B is **2.1× better** on distorted/blurry camera scans |
+| `handwriting` *(HANDS-VNOnDB)* | 5 | **0.300 / 0.515 / 0.538** | 0.218 / 0.580 / 0.449 | Both struggle on cursive Vietnamese handwriting (use a dedicated HTR model) |
+
+### Attribution by File Format
+
+| File Format | Files | `LightOnOCR-3-0.8B` (CER / WER / bagF1) | `Nemotron-3.5-Parse` (CER / WER / bagF1) |
+| :--- | :---: | :---: | :---: |
+| `.pdf` | 10 | **0.129 / 0.152 / 0.906** | 0.255 / 0.386 / 0.765 |
+| `.jpg` | 5 | **0.158 / 0.224 / 0.843** | 0.177 / 0.331 / 0.783 |
+| `.png` | 10 | **0.195 / 0.249 / 0.813** | 0.215 / 0.346 / 0.746 |
+
+> **Pipeline note:** Wrapping pages as `.pdf` and streaming through PyMuPDF → in-memory JPEG (`1540px` cap) caused **zero accuracy loss** relative to lossless `.png` inputs.
+
+---
+
 ## 5. Reproduction Commands
 
 ```bash

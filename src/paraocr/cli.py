@@ -10,7 +10,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .benchmark import format_leaderboard_markdown, run_benchmark
+from .benchmark import (
+    format_group_breakdown_markdown,
+    format_leaderboard_markdown,
+    run_benchmark,
+)
 from .config import (
     DEFAULT_MODEL,
     InferenceConfig,
@@ -228,6 +232,8 @@ def _build_bench_parser(subparsers: argparse._SubParsersAction) -> argparse.Argu
         help="Model ID or alias (lighton-0.8b, lighton-1b, lighton-4b, or any model ID)",
     )
     p.add_argument("--mode", choices=["plain", "grounding"], default="plain", help="LightOnOCR-3 mode")
+    p.add_argument("--prompt", default=None, help="Optional custom prompt (e.g. for Nemotron-3.5-Parse)")
+    p.add_argument("--temperature", type=float, default=0.2, help="Sampling temperature (default: 0.2)")
     p.add_argument(
         "--base-url",
         default=os.environ.get("PARAOCR_BASE_URL", "http://127.0.0.1:8000/v1"),
@@ -400,6 +406,8 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         gt_dir=args.gt_dir,
         model=args.model,
         mode=args.mode,
+        custom_prompt=args.prompt,
+        temperature=args.temperature,
         base_url=args.base_url,
         api_key=args.api_key,
         concurrency=max(1, args.concurrency),
@@ -410,6 +418,12 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         vllm=vllm_cfg,
     )
     print("\n" + format_leaderboard_markdown([summary], include_protonx_baseline=not args.no_baseline))
+    if len(summary.by_category) > 1 or (
+        len(summary.by_category) == 1 and summary.by_category[0].group != "default"
+    ):
+        print("\n" + format_group_breakdown_markdown(summary.by_category, "Breakdown by Document Category"))
+    if len(summary.by_format) > 1:
+        print("\n" + format_group_breakdown_markdown(summary.by_format, "Breakdown by File Format"))
     print(
         f"\nEvaluated {summary.files_evaluated} files "
         f"(failed={summary.files_failed}, stability={summary.cer_stability_ratio:.2f}x)."
