@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to `paraOCR` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [3.0.0] - 2026-12-11
+
+### Overview
+Complete architectural modernization of `paraOCR` for the late-2026 Vision-Language Model (VLM) OCR landscape (**LightOnOCR-3**, **PaddleOCR-VL-1.6**, **Nemotron-3.5-Parse**) and continuous-batching inference engines (**vLLM 0.35+** and **`llama.cpp` `llama-server`**).
+
+### Added
+- **Unified Async VLM Client (`paraocr.vlm_client.AsyncVLMClient`)**: High-throughput `httpx.AsyncClient` targeting any OpenAI-compatible `/v1/chat/completions` server (`vllm serve`, `llama-server`, Ollama, Runpod, Modal) with connection pooling and exponential-backoff retries.
+- **LightOnOCR-3 First-Class Support**:
+  - Model presets: `lighton-0.8b` (`lightonai/LightOnOCR-3-0.8B`), `lighton-1b`, `lighton-4b`, plus `paddleocr-vl-1.6`, `nemotron-3.5-parse`, and `mineru2.5`.
+  - Dual operational modes: `--mode plain` (clean Markdown, tables, LaTeX) and `--mode grounding` (structured `[0..1000]` bounding boxes via `![label](x1,y1,x2,y2)`).
+  - Grounding parser and PIL bounding-box overlay renderer (`paraocr.grounding`).
+- **Managed vLLM Launcher (`paraocr.vllm_launcher.ManagedVLLMServer` & `paraocr serve`)**:
+  - Automatically configures consumer-GPU flags (`--limit-mm-per-prompt`, `--mm-processor-cache-gb 0`, `--no-enable-prefix-caching`, `--max-model-len`, `--max-num-seqs`, and `--mm-encoder-tp-mode data` for multi-GPU rigs).
+  - Caps Qwen3.5-VL / LightOnOCR-3 vision encoder cache to `1540×1540` (`max_pixels=2371600`, `video=0`) to avoid 16k-token warmup overhead on 12 GB GPUs.
+  - Auto-sets `VLLM_USE_FLASHINFER_SAMPLER=0` when `nvcc` is not present on `PATH`.
+- **Bounded Async Streaming Pipeline (`paraocr.pipeline.OCRPipeline`)**:
+  - Overlaps CPU PDF rendering (`ProcessPoolExecutor` + modern `pymupdf` → in-memory JPEG/PNG bytes capped to `1540px` longest edge) with concurrent VLM inference via a bounded `asyncio.Queue` for flat RAM usage.
+  - Preserves born-digital PDF native-text fast-path with optional Vietnamese dictionary quality check.
+- **SQLite WAL Checkpoint Store (`paraocr.state.StateStore`)**: Atomic page-level and file-level resume replacing disk PNG/JSON manifest caches.
+- **Stratified OCR Benchmark Harness (`paraocr bench` & `paraocr.benchmark`)**:
+  - Computes **CER**, **Median CER**, **WER**, **Median WER**, **bagF1**, **Mean/Median stability ratio**, and **throughput (`pages/s`)** with Unicode NFC normalization for Vietnamese diacritics.
+  - Automatic per-category (subfolder) and per-file-format (`.pdf`/`.png`/`.jpg`) WER attribution tables, built-in ProtonX Aug 2026 baselines, and offline JSONL scoring (`--predictions`).
+  - Added `scripts/fetch_viedococr_slice.py` and 4-model RTX 3060 benchmark report in `tests/benchmark.md`.
+- **Minimal Gradio 5+ Web UI (`paraocr webui`)**: Side-by-side page preview with LightOnOCR-3 grounding bounding-box overlays, rendered Markdown/LaTeX, raw Markdown, and grounding JSON tabs (with zip-slip-safe ZIP extraction).
+
+### Changed
+- **Packaging & Dependencies**: Migrated from `setup.py` + `requirements.txt` to Hatchling `pyproject.toml` (Python `>=3.11`). Core install now requires only `httpx`, `pymupdf`, `pillow`, and `tqdm`; heavy stacks moved to optional extras (`[vllm]`, `[webui]`, `[bench]`, `[all]`, `[dev]`).
+- **Output Format**: Upgraded default per-document export from `.txt` to Markdown (`.md`) alongside enriched `.jsonl` records (including per-page token usage, timings, and grounding boxes).
+
+### Removed (Breaking Changes from v2.2)
+- Removed legacy multi-process in-process GPU workers (`gpu_worker.py`, `parallel.py`, `processors.py`, `pdf_processor.py`) and legacy OCR backends (`easyocr`, `paddleocr`, `tesseract`, `vietocr`).
+- Removed obsolete `setup.py`, `MANIFEST.in`, `requirements.txt`, `src/Dockerfile.gpu`, and `src/docker-compose.yml`.
+
+---
+
+## [2.2.0] - 2025-09-19
+- Stabilized multi-process CPU/GPU batching pipeline with EasyOCR, PaddleOCR, and Tesseract adapters and Gradio 4 Web UI.

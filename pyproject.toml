@@ -34,10 +34,18 @@ dependencies = [
 
 [project.optional-dependencies]
 vllm = [
-  "vllm>=0.11",
+  "vllm>=0.35",
 ]
 webui = [
   "gradio>=5.0",
+]
+bench = [
+  "huggingface-hub>=0.28",
+]
+all = [
+  "vllm>=0.35",
+  "gradio>=5.0",
+  "huggingface-hub>=0.28",
 ]
 dev = [
   "pytest>=8.3",

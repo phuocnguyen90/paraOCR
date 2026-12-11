@@ -1,75 +1,99 @@
 # paraOCR v3
 
-**High-throughput async batch OCR for local consumer GPUs, powered by LightOnOCR-3 and vLLM / OpenAI-compatible VLM servers.**
+**High-throughput async batch OCR for consumer GPUs, powered by LightOnOCR-3 and vLLM / OpenAI-compatible VLM servers.**
 
 `paraOCR` v3 modernizes batch document OCR for the late-2026 VLM landscape:
-- **End-to-end VLM OCR with LightOnOCR-3** (`0.8B` / `1B` / `4B`): clean Markdown, tables, LaTeX math, reading order—plus **`grounding` mode** with normalized `[0..1000]` bounding boxes, image descriptions, and chart-to-table extraction.
-- **Continuous-batching architecture**: instead of spawning N heavyweight GPU worker processes with static batches, a single `vllm serve` (or `llama-server`) instance owns the GPU via PagedAttention / slot-based batching, fed by a bounded `asyncio` streaming client.
-- **Flat-RAM streaming**: `ProcessPoolExecutor` renders PDF pages via PyMuPDF directly to in-memory JPEG/PNG bytes (capped to LightOnOCR-3's optimal `1540px` longest edge) into a bounded `asyncio.Queue`.
-- **Crash-safe SQLite WAL resume**: atomic page-level checkpointing lets you `Ctrl+C` and resume massive corpora without re-running finished pages or corrupting JSONL outputs.
-- **Born-digital PDF fast-path**: automatically detects clean embedded PDF text and skips VLM inference.
-- **Zero-bloat install**: core client only needs `httpx`, `pymupdf`, `pillow`, and `tqdm` (no forced PyTorch/EasyOCR/OpenCV install).
+- **End-to-end VLM OCR with LightOnOCR-3** (`0.8B` / `1B` / `4B`) — plus presets for **PaddleOCR-VL-1.6**, **Nemotron-3.5-Parse**, and any OpenAI-compatible VLM.
+- **Continuous-batching architecture**: a single `vllm serve` (or `llama-server`) instance owns the GPU via PagedAttention / slot-based batching, fed by a bounded `asyncio` streaming client (`--concurrency 16..64`).
+- **Flat-RAM streaming**: `ProcessPoolExecutor` renders PDF pages via PyMuPDF directly to in-memory JPEG/PNG bytes (capped to LightOnOCR-3's `1540px` longest edge) into a bounded `asyncio.Queue`.
+- **Crash-safe SQLite WAL resume**: atomic page-level checkpointing lets you `Ctrl+C` and resume massive corpora without re-running finished pages.
+- **Built-in stratified benchmark (`paraocr bench`)**: measures CER, Median CER, WER, Median WER, bagF1, and throughput with per-category and per-file-format attribution.
+- **Zero-bloat install**: core client only requires `httpx`, `pymupdf`, `pillow`, and `tqdm` (no forced PyTorch/OpenCV install).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ---
 
-## Installation
+## Late-2026 Consumer GPU Benchmark (RTX 3060 12 GB)
 
-Using [`uv`](https://docs.astral.sh/uv/) (recommended, Python 3.11+):
+Evaluated on a **25-page stratified Vietnamese slice** of [`GreenNode/VieDocOCR-Benchmark`](https://huggingface.co/datasets/GreenNode/VieDocOCR-Benchmark) (**5 categories × 5 pages**, across **10 `.pdf`**, **10 `.png`**, and **5 `.jpg`**; `vllm 0.35.0`, `--enforce-eager`, 0 failures). Full report and per-category/per-format breakdowns in [tests/benchmark.md](tests/benchmark.md).
+
+| Model | Params | Inference Time (25p) | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ | Stability |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`lightonai/LightOnOCR-3-0.8B`** | 0.8B | 49 s (`0.51 p/s`) | **0.161** | **0.092** | **0.205** | **0.109** | **0.856** | 1.74× |
+| **`PaddlePaddle/PaddleOCR-VL-1.6`** | 0.9B | **41 s** (`0.61 p/s`) | 0.180 | 0.155 | 0.309 | 0.227 | 0.785 | 1.16× |
+| **`nvidia/Nemotron-3.5-Parse`** | ~0.9B | 45 s (`0.56 p/s`) | 0.223 | 0.228 | 0.359 | 0.366 | 0.761 | **0.98×** |
+| **`opendatalab/MinerU2.5-2509-1.2B`** *(1-pass)* | 1.2B | 126 s (`0.20 p/s`) | 2.918 | 0.368 | 3.642 | 0.883 | 0.175 | 7.92× |
+
+- **Best all-rounder for Vietnamese:** `lighton-0.8b` wins 4 of 5 categories (`meddies_table` 0.052 WER, `mdpvi_digital` 0.162 WER, `mdpvi_mixed` 0.235 WER, `handwriting` 0.515 WER) in just 1.63 GiB VRAM.
+- **Fastest / best clean prose:** `paddleocr-vl-1.6` is fastest overall (0.61 p/s); `nemotron-3.5-parse` leads clean printed prose (`0.028` WER / `0.006` CER) and is ideal for English/European pipelines.
+
+---
+
+## Installation (Clone & Replicate)
+
+Requires **Python 3.11+**. Recommended with [`uv`](https://docs.astral.sh/uv/) (standard `pip` also works):
 
 ```bash
-# Core CLI + async OpenAI-compatible client (connects to vLLM, llama-server, Ollama, Runpod)
+git clone https://github.com/phuocnguyen90/paraOCR.git
+cd paraOCR
+
+# Create virtual environment
+uv venv --python 3.12
+source .venv/bin/activate
+
+# Option 1: Lean client only (connects to an external vLLM, llama-server, Ollama, or Runpod endpoint)
 uv pip install -e .
 
-# With local vLLM serving support
+# Option 2: Client + local vLLM serving (Linux/WSL2 with NVIDIA GPU)
 uv pip install -e ".[vllm]"
 
-# With minimal Gradio 5+ Web UI (Markdown + grounding bounding-box overlay preview)
-uv pip install -e ".[webui]"
+# Option 3: Everything (vLLM + Gradio Web UI + HF benchmark loader)
+uv pip install -e ".[all]"
 ```
+
+With standard `pip`:
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[vllm]"
+```
+
+### Environment Variables (Optional)
+Copy `.env.example` to `.env` if you want faster HuggingFace weight downloads or gated benchmark access:
+```bash
+cp .env.example .env
+# Edit .env and set HF_TOKEN=...
+```
+
+> **Consumer GPU note (no CUDA dev toolkit / `nvcc`):** `paraocr`'s managed vLLM launcher automatically sets `VLLM_USE_FLASHINFER_SAMPLER=0` when `nvcc` is not on `PATH` and caps LightOnOCR-3/Qwen vision encoder cache to `1540×1540` (`max_pixels=2371600`, `video=0`).
 
 ---
 
 ## Quickstart
 
-### 1. Serve LightOnOCR-3 with vLLM (Consumer GPU)
-
-Start a local `vllm serve` instance tuned for 12–24 GB consumer GPUs (e.g., RTX 3060 / 4090 / 5090):
-
-```bash
-# Prints & launches `vllm serve` with --limit-mm-per-prompt, --mm-processor-cache-gb 0,
-# --no-enable-prefix-caching, and consumer-GPU memory limits
-paraocr serve lighton-0.8b
-
-# Or for higher table/layout fidelity on 16-24 GB GPUs:
-paraocr serve lighton-4b --max-num-seqs 16
-```
-
-Then run batch OCR against it:
+### 1. One-Command Managed vLLM Run
+Let `paraocr` spawn `vllm serve`, wait for `/health`, stream all documents, and shut down cleanly:
 
 ```bash
 # Plain mode (clean Markdown + tables + LaTeX)
-paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b --concurrency 16
+paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b --managed-vllm -c 16
 
 # Grounding mode (Markdown + [0..1000] layout bounding boxes)
-paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b --mode grounding --concurrency 16
+paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b --mode grounding --managed-vllm -c 16
 ```
 
-### 2. One-Command Managed vLLM Mode
-
-Let `paraocr` automatically spawn `vllm serve`, wait for `/health`, stream all documents, and shut the server down cleanly when finished:
-
+### 2. Dedicated Server + Client (Best for Repeated Runs)
 ```bash
-paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b --managed-vllm --concurrency 16
+# Terminal 1: start vLLM tuned for consumer GPUs
+paraocr serve lighton-0.8b --gpu-memory-utilization 0.85 --max-num-seqs 24
+
+# Terminal 2: stream documents against it
+paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b -c 16
 ```
 
 ### 3. Using `llama.cpp` (`llama-server`) or Any External Endpoint
-
-Because `paraOCR` v3 uses a standard OpenAI-compatible `/v1/chat/completions` client, it works out of the box with **`llama.cpp` `llama-server`** (GGUF + `mmproj` with slot-based continuous batching `-np` and Flash Attention `-fa on`), Ollama, or remote Runpod/Modal endpoints:
-
 ```bash
-# Start llama-server (example with LightOnOCR-3 GGUF + mmproj)
+# Start llama-server with LightOnOCR-3 GGUF + mmproj
 llama-server \
   -m ./LightOnOCR-3-0.8B-Q8_0.gguf \
   --mmproj ./mmproj-LightOnOCR-3-0.8B-F16.gguf \
@@ -79,10 +103,36 @@ llama-server \
 paraocr run -i ./my_docs -o ./results.jsonl \
   --base-url http://127.0.0.1:8000/v1 \
   --model LightOnOCR-3-0.8B \
-  --concurrency 8
+  -c 8
 ```
 
-You can also point `--model` + `--prompt` at any other multimodal VLM (e.g., `Qwen3.5-VL` for heavy Vietnamese or multilingual corpora).
+### 4. Model Presets
+| Alias (`--model`) | HuggingFace Repo | Notes |
+| :--- | :--- | :--- |
+| `lighton-0.8b` *(default)* | `lightonai/LightOnOCR-3-0.8B` | Best Vietnamese/multilingual balance on 12 GB GPUs |
+| `lighton-1b` | `lightonai/LightOnOCR-3-1B` | Legacy LightOnOCR-2 architecture compatibility |
+| `lighton-4b` | `lightonai/LightOnOCR-3-4B` | Highest fidelity on 16–24 GB GPUs |
+| `paddleocr-vl-1.6` | `PaddlePaddle/PaddleOCR-VL-1.6` | Fastest 0.9B VLM; pass `--prompt "OCR:" --temperature 0` |
+| `nemotron-3.5-parse` | `nvidia/Nemotron-3.5-Parse` | Pass `--trust-remote-code --temperature 0 --prompt '</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>'` |
+| `mineru2.5` | `opendatalab/MinerU2.5-2509-1.2B` | Pass `--prompt $'\nText Recognition:' --temperature 0` |
+
+---
+
+## Benchmarking (`paraocr bench`)
+
+Measure **CER**, **Median CER**, **WER**, **Median WER**, **bagF1**, **stability**, and **throughput** with automatic **per-category** (subfolder) and **per-file-format** (`.pdf`/`.png`/`.jpg`) attribution:
+
+```bash
+# Optional: pull a 25-page stratified slice from GreenNode/VieDocOCR-Benchmark (requires HF_TOKEN in .env)
+set -a && source .env && set +a
+python scripts/fetch_viedococr_slice.py
+
+# Run benchmark with managed vLLM
+paraocr bench -d ./datasets/viedococr_stratified --model lighton-0.8b --managed-vllm --report-json ./bench.json
+
+# Or score an existing `paraocr run` JSONL file offline
+paraocr bench -d ./datasets/viedococr_stratified --predictions ./results.jsonl
+```
 
 ---
 
@@ -112,68 +162,21 @@ print(f"Processed {stats.pages_processed} pages at {stats.pages_per_second:.2f} 
 
 ## Web UI
 
-Launch the minimal Gradio Web UI with side-by-side page preview, **LightOnOCR-3 grounding bounding-box overlays**, and rendered Markdown/LaTeX:
-
 ```bash
 paraocr webui --base-url http://127.0.0.1:8000/v1 --model lighton-0.8b
 ```
 
 ---
 
-## Benchmarking (ProtonX Vietnamese OCR Metrics)
-
-See [tests/benchmark.md](tests/benchmark.md) for our late-2026 RTX 3060 (12 GB) benchmark comparing `LightOnOCR-3-0.8B` vs `nvidia/Nemotron-3.5-Parse` on the 12-file ProtonX Vietnamese PDF test set.
-
-`paraOCR` includes a built-in `paraocr bench` harness matching the [ProtonX Vietnamese OCR benchmark](https://protonx.co/benchmark-thanhxuan.html) methodology (**CER**, **Median CER**, **WER**, **Median WER**, **bagF1**, **Mean/Median stability ratio**, and **throughput**), with Unicode NFC normalization for Vietnamese diacritics and automatic inclusion of the published Aug 2026 baselines (`ThanhXuan 0.6B`, `LightOnOCR-2`, `PaddleOCR-VL`, `Nemotron-Parse 2.0`):
+## Development & Tests
 
 ```bash
-# Run live benchmark against a directory of (doc.pdf/.png, doc.txt/.md) pairs
-paraocr bench -d ./protonx_12files --model lighton-0.8b --base-url http://127.0.0.1:8000/v1
-
-# Or score an existing `paraocr run` JSONL output offline + save per-file JSON report
-paraocr bench -d ./protonx_12files --predictions ./results.jsonl --report-json ./bench_report.json
+uv pip install -e ".[dev]"
+pytest -v
+ruff check src scripts tests/test_paraocr_v3.py
 ```
 
----
-
-## Consumer-GPU Tuning Cheatsheet
-
-| Hardware | Recommended Model | vLLM Flags | `--concurrency` |
-| :--- | :--- | :--- | :--- |
-| **12 GB VRAM** (RTX 3060 / 4070) | `lighton-0.8b` (BF16) or `lighton-4b` (GGUF via `llama-server`) | `--gpu-memory-utilization 0.88 --max-model-len 4096 --max-num-seqs 24` | `12–24` |
-| **24 GB VRAM** (RTX 3090 / 4090) | `lighton-0.8b` or `lighton-4b` | `--gpu-memory-utilization 0.90 --max-model-len 4096 --max-num-seqs 32` | `16–32` |
-| **Dual Consumer GPUs** | `lighton-4b` | `--tensor-parallel-size 2` *(auto-enables `--mm-encoder-tp-mode data`)* | `32–64` |
-
----
-
-## Output Format
-
-Each line in `results.jsonl` is a document-level JSON object (and a `.md` file is exported alongside each document unless `--no-markdown` is set):
-
-```json
-{
-  "source_path": "my_docs/contract.pdf",
-  "total_pages": 2,
-  "model": "lightonai/LightOnOCR-3-0.8B",
-  "mode": "grounding",
-  "method": "vlm_ocr",
-  "wall_seconds": 0.84,
-  "error": null,
-  "markdown": "3.2 Model Variations\n\nIn Table 3 rows (A)...",
-  "pages": [
-    {
-      "page_num": 0,
-      "text": "3.2 Model Variations\n\nIn Table 3 rows (A)...",
-      "method": "vlm_ocr",
-      "grounding": [
-        {"label": "title", "x1": 172, "y1": 703, "x2": 420, "y2": 720, "text": "3.2 Model Variations"}
-      ]
-    }
-  ]
-}
-```
-
----
+See [CHANGELOG.md](CHANGELOG.md) for the full v3.0.0 migration summary.
 
 ## License
 
