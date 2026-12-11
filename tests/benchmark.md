@@ -1,68 +1,106 @@
-here’s a drop-in README section you can paste in.
+# paraOCR v3 Benchmark Report (Late 2026 — Consumer GPU)
+
+**Date:** 2026-12-11
+**Hardware:** NVIDIA GeForce RTX 3060 (12 GB VRAM, ~9.5–10 GiB free during runs), Linux, Python 3.12
+**Engine:** `vllm 0.35.0` (`torch 2.14.0`, `transformers 5.25.1`), continuous batching, `--enforce-eager`, `--no-enable-prefix-caching`, `--mm-processor-cache-gb 0`, `--concurrency 16`, `--dpi 200`, `--max-image-dim 1540`, `--no-native-text`
+**Dataset:** [ProtonX ThanhXuan Public Vietnamese OCR Test Set](https://protonx.co/benchmark-thanhxuan.html) (`pdf/` — 12 real-world Vietnamese PDFs covering dense audited financial tables, watermarks, red stamps, land certificates, insurance forms, and HS-code circulars).
 
 ---
 
-# Benchmarks
+## 1. Summary Comparison (`LightOnOCR-3-0.8B` vs `Nemotron-3.5-Parse`)
 
-**Dataset:** `tests/data` (10 files ≈ 60 pages)
-**Settings:** CPU workers = 10, GPU workers = 3, GPU batch size = 16, DPI = 200, languages = `vi en`
-**Note:** model files were cached before timing (download time excluded).
-
-### Results
-
-| Backend       | Mode        | Wall time (s) | Pages | Throughput (pages/s) | Notes            |
-| ------------- | ----------- | ------------- | ----- | -------------------- | ---------------- |
-| **PaddleOCR** | **paraOCR** | **28.07**     | 60    | **2.14**             | `lang=latin`     |
-| PaddleOCR     | vanilla     | 29.33         | 60    | 2.05                 |                  |
-| **Tesseract** | **paraOCR** | **71.02**     | 60    | **0.85**             |                  |
-| Tesseract     | vanilla     | 185.31        | 60    | 0.32                 |                  |
-| **EasyOCR**   | **paraOCR** | **116.00**    | 60    | **0.52**             | decoder=`greedy` |
-| EasyOCR       | vanilla     | 181.12        | 60    | 0.33                 |                  |
-
-**Speedups (paraOCR vs vanilla):**
-
-* Tesseract: \~**2.61×** (185.31 → 71.02 s)
-* EasyOCR (greedy): \~**1.56×** (181.12 → 116.00 s)
-* PaddleOCR: \~**1.05×** (29.33 → 28.07 s)
-
-> ⚠️ Accuracy note: PaddleOCR’s fastest setting for this dataset used `lang=la`. It’s very quick but may underperform on Vietnamese accuracy versus engines/models specialized for Vietnamese.
+| Metric | `lightonai/LightOnOCR-3-0.8B` | `nvidia/Nemotron-3.5-Parse` |
+| :--- | :---: | :---: |
+| **Architecture** | `Qwen3_5ForConditionalGeneration` (0.8B, BF16) | `RadioMBartPrefixForCausalLM` (~0.9B, BF16) |
+| **Model Weights VRAM** | 1.63 GiB | ~1.8 GiB |
+| **Inference Wall Time (12 PDFs)** | 67.0 s (`11/12` in 39 s) | **28.0 s** (`11/12` in 21 s) — **2.4× faster** |
+| **Aggregate Decode Throughput** | 159.4 tok/s | **396.1 tok/s** *(eager mode; no DFlash2)* |
+| **Total Tokens (In → Out)** | 20,904 → 10,682 | 21,723 → 11,092 *(incl. `<x><y><class>` tags)* |
+| **Failures / OOM** | 0 / 12 | 0 / 12 |
+| **Table Output Format** | Markdown / HTML `<table>` | LaTeX `\begin{tabular}` + bbox/class tags |
+| **Vietnamese Diacritic Quality** | **High** (clean on financial, legal, and land docs) | **Weak** (widespread dropped/swapped diacritics) |
 
 ---
 
-### Reproduce (paraOCR)
+## 2. Per-File Latency & Token Breakdown
+
+| File | `LightOnOCR-3-0.8B` Latency | `LightOnOCR-3-0.8B` Tokens (In/Out) | `Nemotron-3.5-Parse` Latency | `Nemotron-3.5-Parse` Tokens (In/Out) |
+| :--- | :---: | :---: | :---: | :---: |
+| `bao-hiem-mb.pdf` | 10.0 s | 1790 / 161 | 12.5 s | 1851 / 528 |
+| `chung-nhan-bao-hiem.pdf` | 11.5 s | 1790 / 220 | 10.4 s | 1851 / 274 |
+| `demo.pdf` | 16.2 s | 1454 / 408 | 15.7 s | 1463 / 905 |
+| `giay-to-dat.pdf` | 19.8 s | 1790 / 546 | 9.4 s | 1883 / 169 *(truncated)* |
+| `page14-VCB-sample-watermark.pdf` | 36.6 s | 1790 / 1187 | 18.4 s | 1851 / 1203 |
+| `page14-VCB-watermark.pdf` | 36.4 s | 1790 / 1175 | 18.1 s | 1851 / 1172 |
+| `page14-VCB_Baocaotaichinh_2025_Kiemtoan_Hopnhat.pdf` | 37.5 s | 1790 / 1227 | 19.0 s | 1851 / 1276 |
+| `page8-VCB_Baocaotaichinh_2025_Kiemtoan_Hopnhat.pdf` | 64.9 s | 1790 / 2306 | 26.3 s | 1851 / 2021 |
+| `table-4.pdf` | 27.4 s | 1742 / 844 | 14.8 s | 1833 / 806 |
+| `table-test-1.pdf` | 24.5 s | 1790 / 735 | 15.2 s | 1851 / 842 |
+| `table-test-2.pdf` | 34.2 s | 1646 / 1091 | 17.7 s | 1754 / 1124 |
+| `table-test-3.pdf` | 25.9 s | 1742 / 782 | 14.5 s | 1833 / 772 |
+
+---
+
+## 3. Qualitative Vietnamese OCR Findings
+
+### `page14-VCB-watermark.pdf` (Watermarked Financial Table)
+- **LightOnOCR-3-0.8B:**
+  > `Ngân hàng Thương mại Cổ phần Ngoại thương Việt Nam — 198 Trần Quang Khải, Hoàn Kiếm, Hà Nội, Việt Nam — Bảo cáo lưu chuyển tiền tệ hợp nhất cho năm kết thúc ngày 31 tháng 12 năm 2025` *(1 minor diacritic slip: `Bảo cáo` vs `Báo cáo`)*
+- **Nemotron-3.5-Parse:**
+  > `Ngân hàng Thương mại Cổ phần Ngoại thương Việt Nam — 198 Trần Quang Khai, Hoàn Kiểm, Ha Noi, Việt Nam — Báo cáo lưu chuyến tiền tẹ hop nhất cho năm kết thúc ngay 31 tháng 12 năm 2025` *(multiple dropped/corrupted diacritics: `Khai`, `Hoàn Kiểm`, `Ha Noi`, `lưu chuyến`, `tiền tẹ`, `hop`, `ngay`)*
+
+### `giay-to-dat.pdf` (Land Use Certificate)
+- **LightOnOCR-3-0.8B:**
+  > `**CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM** / Độc lập - Tự do - Hạnh phúc / **ỦY BAN NHÂN DÂN** / **HUYỆN NHÀ BÈ – THÀNH PHỐ HỒ CHÍ MINH**` *(complete 546-token transcription)*
+- **Nemotron-3.5-Parse:**
+  > `CÔNG HỎA XĂ HỘI CHỦ NGHIA VIẾT NAM. Độc lắp - Tự do - Hạnh phúc` *(stopped early at 169 tokens)*
+
+### `table-test-3.pdf` (All-Caps Vietnamese Circular + HS-Code Table)
+- **LightOnOCR-3-0.8B:**
+  > `BẢNG MÃ SỐ HS ĐỐI VỚI DANH MỤC HÀNG HÓA NHẬP KHẨU PHẢI KIỂM TRA CHUYÊN NGÀNH TRƯỚC THỐNG QUAN THUỘC THÁM EUYEN QUẢN LÝ CỦA BỘ NÔNG NGHIỆP VÀ PHÁT TRIỂN NÔNG THÔN` *(2 uppercase slips)*
+- **Nemotron-3.5-Parse:**
+  > `BẢNG MÃ SỐ HS ĐỔI VỚI DANHMỤC THANG HỎA NHAP KHAU PHÁI KIEM TRA CHUYEN NGÀNH TRƯỚC THONG QUAN THUỘC THAMQUYEN QUAN LY CỦA BỘ NỒNG NGHIỆP VA PHÁT TRIỂN NÔNG THÒN` *(widespread diacritic & spacing degradation)*
+
+---
+
+## 4. Reference Context: ProtonX Aug 2026 Vietnamese OCR Baselines
+
+From [protonx.co/benchmark-thanhxuan.html](https://protonx.co/benchmark-thanhxuan.html) (published Aug 2026, ~1B open-source class):
+
+| Model | Params | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| ThanhXuan (ProtonX) | 0.6B | **0.090** | 0.087 | **0.112** | **0.104** | **0.924** |
+| LightOnOCR-2 | 1.0B | 0.102 | **0.053** | 0.169 | 0.176 | 0.879 |
+| PaddleOCR-VL | 0.96B | 0.510 | 0.163 | 0.579 | 0.218 | 0.813 |
+| Nemotron-Parse 2.0 | 0.90B | 0.240 | 0.195 | 0.505 | 0.513 | 0.585 |
+
+**Recommendation for `paraOCR` v3 users:**
+- **Vietnamese / multilingual documents:** Use **`lighton-0.8b`** (or **`lighton-4b`** on 16–24 GB VRAM) — dramatically cleaner diacritics and completeness.
+- **English / European high-throughput pipelines:** **`nemotron-3.5-parse`** is **2.4× faster** out of the box (and even faster with its DFlash2 speculative drafter + CUDA graphs) with native `<x><y><class>` layout grounding and LaTeX tables.
+
+---
+
+## 5. Reproduction Commands
 
 ```bash
-# PaddleOCR (adapter)
-paraocr run -i tests/data -o paddle_paraocr.jsonl \
-  -w 10 -g 3 -b 16 -d 200 --languages vi en \
-  --ocr-backend paraocr.ocr_backends.paddleocr_backend.PaddleOCREngine \
-  --ocr-backend-kwargs '{"languages":["vi","en"],"use_gpu":true}'
+# 1) Download the ProtonX 12-file test set
+uvx gdown --folder "https://drive.google.com/drive/folders/1zMC3NqlWoqbaqoPdgztNz8auLZlMfirx" -O ./datasets/protonx_12files
+
+# 2) Run LightOnOCR-3-0.8B (managed vLLM)
+paraocr run \
+  -i "./datasets/protonx_12files/[PUBLIC] [NO FILES HERE] table-test/pdf" \
+  -o ./datasets/protonx_lighton3_0.8b.jsonl \
+  --markdown-dir ./datasets/protonx_lighton3_0.8b_md \
+  --model lighton-0.8b --managed-vllm --gpu-memory-utilization 0.72 \
+  --max-model-len 4096 --max-num-seqs 16 --enforce-eager --no-native-text -c 16
+
+# 3) Run Nemotron-3.5-Parse (managed vLLM)
+paraocr run \
+  -i "./datasets/protonx_12files/[PUBLIC] [NO FILES HERE] table-test/pdf" \
+  -o ./datasets/protonx_nemotron35_parse.jsonl \
+  --markdown-dir ./datasets/protonx_nemotron35_parse_md \
+  --model nemotron-3.5-parse --trust-remote-code \
+  --prompt '</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>' \
+  --temperature 0 --managed-vllm --gpu-memory-utilization 0.72 \
+  --max-model-len 8744 --max-num-seqs 16 --enforce-eager --no-native-text -c 16
 ```
-
-```bash
-# Tesseract (adapter)
-paraocr run -i tests/data -o tesseract_paraocr.jsonl \
-  -w 10 -g 3 -b 16 -d 200 --languages vi en \
-  --ocr-backend paraocr.ocr_backends.tesseract_backend.TesseractOCREngine \
-  --ocr-backend-kwargs '{"languages":["vi","en"],"oem":3,"psm":6}'
-```
-
-```bash
-# EasyOCR (adapter, greedy decoder for stability & fairness)
-paraocr run -i tests/data -o easyocr_paraocr.jsonl \
-  -w 10 -g 3 -b 16 -d 200 --languages vi en \
-  --ocr-backend paraocr.ocr_backends.easyocr_backend.EasyOCREngine \
-  --ocr-backend-kwargs '{"languages":["vi","en"],"gpu":true,"decoder":"greedy"}'
-```
-
-> Tip: to ensure fair timing, pre-warm model caches (e.g., `python -c "import easyocr; easyocr.Reader(['vi','en'], gpu=True)"`) before running.
-
-### Reproduce (vanilla)
-
-Use the simple single-threaded scripts in `tests/`:
-
-* `tests/tesseract_vanilla_bench.py`
-* `tests/paddleocr_vanilla_bench.py`
-* `tests/easyocr_vanilla_bench.py`
-
-Each script prints total wall time and pages processed; run them from the repo root so they pick up `tests/data`.

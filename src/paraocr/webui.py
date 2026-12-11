@@ -1,338 +1,257 @@
-# src/paraocr/webui.py
+"""Minimal Gradio 5+ Web UI for paraOCR v3 with Markdown + LightOnOCR-3 grounding overlay preview."""
+
 from __future__ import annotations
 
-import os
-import sys
-import math
+import io
+import json
 import shutil
-import zipfile
 import tempfile
+import zipfile
 from pathlib import Path
-from typing import List, Iterable, Optional
+from typing import Any
 
 import gradio as gr
+from PIL import Image
 
-from .ui_utils import (
-    run_ocr_task,           # must be a generator that yields dicts with 'log'/'results'/'progress_html'
-    view_file_content,      # (table -> text) callback
-    in_colab,               # bool
-)
+from .config import DEFAULT_MODEL, MODEL_PRESETS, InferenceConfig, OCRConfig, RenderConfig
+from .grounding import draw_grounding_overlay
+from .models import OCRResult
+from .pipeline import OCRPipeline
+from .renderer import render_page_to_bytes
+from .utils import SUPPORTED_EXTENSIONS, safe_filename
 
-# ───────────────────────────────────────────────────────────────────────────────
-# Helpers: environment detection, GPU VRAM, ZIP/PDF collection, defaults
-# ───────────────────────────────────────────────────────────────────────────────
 
-def _in_colab() -> bool:
-    return "google.colab" in sys.modules
-
-def _cpu_core_count() -> int:
-    try:
-        return os.cpu_count() or 2
-    except Exception:
-        return 2
-
-def _gpu_total_vram_gb() -> float:
-    """
-    Total visible GPU VRAM across devices (GiB). Tries torch, then nvidia-smi.
-    """
-    # Try PyTorch first
-    try:
-        import torch  # type: ignore
-        if torch.cuda.is_available():
-            total_gib = 0.0
-            for i in range(torch.cuda.device_count()):
-                props = torch.cuda.get_device_properties(i)
-                total_gib += props.total_memory / (1024 ** 3)  # bytes -> GiB
-            return float(total_gib)
-    except Exception:
-        pass
-
-    # Fallback to nvidia-smi
-    try:
-        import subprocess
-        out = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-        # nvidia-smi returns MiB per line
-        mibs = [float(x.strip()) for x in out.splitlines() if x.strip()]
-        return (sum(mibs) / 1024.0) if mibs else 0.0
-    except Exception:
-        return 0.0
-
-def _is_zip(path: str | Path) -> bool:
-    try:
-        return zipfile.is_zipfile(path)
-    except Exception:
-        return False
-
-def _collect_inputs(uploaded_files, session_tmpdir: Path) -> list[Path]:
-    """
-    Accepts a gradio UploadedFile or list thereof.
-    - If it's a .zip, extracts PDFs into session_tmpdir.
-    - If it's a PDF, copies it into session_tmpdir.
-    Returns a flat, de-duplicated list of PDF Paths.
-    """
+def _extract_uploads(uploaded_files: Any, dest_dir: Path) -> list[Path]:
+    """Safely copy uploaded files and extract supported documents from ZIPs (zip-slip safe)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
     if not uploaded_files:
         return []
     if not isinstance(uploaded_files, (list, tuple)):
         uploaded_files = [uploaded_files]
 
-    pdfs: list[Path] = []
-    for f in uploaded_files:
-        p = Path(getattr(f, "name", f))
-        # Some Gradio backends keep a temp path under .name; fall back to .file if available
-        if not p.exists() and hasattr(f, "file"):
-            try:
-                p = Path(f.file.name)
-            except Exception:
-                pass
+    collected: list[Path] = []
+    for item in uploaded_files:
+        src = Path(item if isinstance(item, (str, Path)) else getattr(item, "name", str(item)))
+        if not src.exists():
+            continue
 
-        if _is_zip(p):
-            try:
-                with zipfile.ZipFile(p, "r") as zf:
-                    for zi in zf.infolist():
-                        if zi.is_dir():
-                            continue
-                        if str(zi.filename).lower().endswith(".pdf"):
-                            target = session_tmpdir / Path(zi.filename).name
-                            with zf.open(zi) as src, open(target, "wb") as dst:
-                                shutil.copyfileobj(src, dst)
-                            pdfs.append(target)
-            except Exception:
-                # If extraction fails for any reason, skip this archive
-                continue
-        else:
-            if p.suffix.lower() == ".pdf":
-                target = session_tmpdir / p.name
-                if str(p) != str(target):
-                    try:
-                        shutil.copy2(p, target)
-                    except Exception:
-                        shutil.copy(p, target)
-                pdfs.append(target)
+        if src.suffix.lower() == ".zip" and zipfile.is_zipfile(src):
+            with zipfile.ZipFile(src, "r") as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    member_name = Path(info.filename).name
+                    if not member_name or Path(member_name).suffix.lower() not in SUPPORTED_EXTENSIONS:
+                        continue
+                    target = (dest_dir / safe_filename(member_name)).resolve()
+                    if dest_dir.resolve() not in target.parents:
+                        continue
+                    with zf.open(info) as zsrc, open(target, "wb") as dst:
+                        shutil.copyfileobj(zsrc, dst)
+                    collected.append(target)
+        elif src.suffix.lower() in SUPPORTED_EXTENSIONS:
+            target = dest_dir / safe_filename(src.name)
+            shutil.copy2(src, target)
+            collected.append(target)
 
-    # De-dupe and stable sort
-    unique = sorted(set(pdfs), key=lambda x: x.name)
-    return unique
+    return collected
 
-def _suggest_defaults() -> dict:
-    """
-    Sensible defaults:
-      - Colab: CPU=2, GPU>=1 if any GPU; else 0.
-      - Local: CPU=4 (bounded by cores), GPU=2 (bounded by VRAM @ ~4GiB/worker).
-    Also returns detected CPU cores and total VRAM for display.
-    """
-    colab = _in_colab()
-    cores = _cpu_core_count()
-    vram_gib = _gpu_total_vram_gb()
 
-    # derive GPU workers: ~1 worker per 4 GiB VRAM
-    vram_based_workers = int(max(0, math.floor(vram_gib / 4.0)))
+def build_webui(
+    *,
+    default_base_url: str = "http://127.0.0.1:8000/v1",
+    default_model: str = DEFAULT_MODEL,
+) -> gr.Blocks:
+    """Create the minimal paraOCR v3 Gradio Blocks application."""
+    model_choices = list(MODEL_PRESETS.values())
+    if default_model not in model_choices:
+        model_choices.insert(0, default_model)
 
-    if colab:
-        cpu_workers = 2
-        gpu_workers = max(vram_based_workers, 1) if vram_gib > 0 else 0
-    else:
-        cpu_workers = min(max(4, 1), cores)           # baseline 4, bounded by cores
-        gpu_workers = min(max(2, 0), max(vram_based_workers, 0))  # baseline 2, bounded by VRAM
-
-    gpu_workers = max(0, gpu_workers)
-    cpu_workers = max(1, min(cpu_workers, cores))
-
-    # Reasonable batch sizes; tune as needed
-    gpu_batch_size = 4 if gpu_workers <= 1 else 8
-    cpu_chunk_size = 16
-
-    return {
-        "env": "Colab" if colab else "Local",
-        "cpu_cores": cores,
-        "vram_gb": round(vram_gib, 2),
-        "cpu_workers": cpu_workers,
-        "gpu_workers": gpu_workers,
-        "gpu_batch_size": gpu_batch_size,
-        "cpu_chunk_size": cpu_chunk_size,
-    }
-
-# ───────────────────────────────────────────────────────────────────────────────
-# Orchestration callback for the Run button
-# ───────────────────────────────────────────────────────────────────────────────
-
-def _progress_shell() -> str:
-    return (
-        "<div style='height:8px;background:#eee;border-radius:6px;overflow:hidden'>"
-        "<div id='paraocr-bar' style='width:0%;height:100%;background:#4f46e5;transition:width .2s ease'></div>"
-        "</div><div id='paraocr-text' style='font-size:12px;margin-top:6px;color:#555'>Idle</div>"
-    )
-
-def _warn(msg: str) -> str:
-    return f"⚠️ {msg}\n"
-
-def handle_run(files, langs, log_mode, cpu_w, gpu_w, gpu_bs, cpu_chunk):
-    """
-    Gradio generator: prepares inputs, then streams updates from run_ocr_task.
-    Expects run_ocr_task(...) to be a generator yielding dicts:
-      { "log": str, "results": list|None, "progress_html": str }
-    """
-    # Per-run working dir
-    session_tmpdir = Path(tempfile.mkdtemp(prefix="paraocr_"))
-    log_prefix = ""
-    try:
-        pdfs = _collect_inputs(files, session_tmpdir)
-        if not pdfs:
-            yield _warn("No PDFs found in your upload."), gr.update(), _progress_shell()
-            return
-
-        # Sanity: auto-downgrade GPU workers if no VRAM detected
-        detected_vram = _gpu_total_vram_gb()
-        if int(gpu_w) > 0 and detected_vram <= 0:
-            log_prefix += _warn("No GPU detected — forcing GPU workers to 0.")
-            gpu_w = 0
-
-        # Call into the pipeline
-        stream = run_ocr_task(
-            pdfs,
-            languages=langs or [],
-            log_mode=log_mode,
-            num_workers=int(cpu_w),
-            num_gpu_workers=int(gpu_w),
-            gpu_batch_size=int(gpu_bs),
-            cpu_chunk_size=int(cpu_chunk),
+    with gr.Blocks(title="paraOCR v3 — LightOnOCR-3") as demo:
+        gr.Markdown(
+            "## paraOCR v3 — LightOnOCR-3 Batch OCR\n"
+            "Upload PDFs, images, or a ZIP archive. Point at a local `vllm serve` or `llama-server` endpoint."
         )
 
-        for update in stream:
-            log_update = (log_prefix + (update.get("log") or "")).rstrip()
-            log_prefix = ""  # prefix only once
-            progress_update = update.get("progress_html") or _progress_shell()
-            results_update = update.get("results", None)
-            yield log_update, (results_update if results_update is not None else gr.update()), progress_update
+        results_state = gr.State({})  # filename -> OCRResult
 
-    except TypeError as e:
-        # Helpful hint if run_ocr_task signature wasn't updated yet
-        msg = _warn(
-            "run_ocr_task(...) signature seems incompatible with the new UI. "
-            "Update it to accept (pdf_paths, languages, log_mode, num_workers, num_gpu_workers, gpu_batch_size, cpu_chunk_size)."
-        )
-        yield msg + f"\nDetails: {e}", gr.update(), _progress_shell()
-    except Exception as e:
-        yield _warn(f"Unexpected error: {e}"), gr.update(), _progress_shell()
-    finally:
-        # You may choose to keep artifacts; no cleanup here by default
-        pass
-
-# ───────────────────────────────────────────────────────────────────────────────
-# Gradio App
-# ───────────────────────────────────────────────────────────────────────────────
-
-def launch_webui():
-    # Storage options (kept for parity with your previous UI; not strictly required)
-    if in_colab():
-        storage_choices = ["Google Drive", "Colab Temporary"]
-        default_storage = "Google Drive" if Path("/content/drive/MyDrive").exists() else "Colab Temporary"
-    else:
-        storage_choices = ["Local"]
-        default_storage = "Local"
-
-    defaults = _suggest_defaults()
-
-    with gr.Blocks(theme=gr.themes.Soft(), title="paraOCR WebUI") as app:
-        gr.Markdown("# paraOCR Batch Processing")
-        gr.Markdown("Upload PDFs or a ZIP, tweak settings, and run OCR. Live logs + progress below.")
-
-        with gr.Tabs():
-            with gr.Tab("Inputs"):
+        with gr.Row():
+            with gr.Column(scale=1):
+                files_in = gr.File(
+                    label="Upload PDFs, Images, or ZIP",
+                    file_count="multiple",
+                )
+                base_url = gr.Textbox(label="OpenAI-Compatible Base URL", value=default_base_url)
+                api_key = gr.Textbox(label="API Key", value="EMPTY", type="password")
+                model_dd = gr.Dropdown(
+                    label="Model",
+                    choices=model_choices,
+                    value=default_model,
+                    allow_custom_value=True,
+                )
                 with gr.Row():
-                    with gr.Column(scale=1):
-                        storage_choice = gr.Radio(storage_choices, value=default_storage, label="Storage location")
-                        if in_colab():
-                            gr.HTML("<span style='color:#666;font-size:12px'>Tip: mount Drive for persistence.</span>")
+                    mode_radio = gr.Radio(
+                        label="LightOnOCR-3 Mode",
+                        choices=["plain", "grounding"],
+                        value="plain",
+                    )
+                    concurrency = gr.Slider(label="Concurrency", minimum=1, maximum=64, value=8, step=1)
+                    dpi = gr.Slider(label="Render DPI", minimum=100, maximum=300, value=200, step=25)
+                run_btn = gr.Button("Run OCR", variant="primary")
+                status_md = gr.Markdown("")
+                jsonl_out = gr.File(label="Download Results (.jsonl)")
 
-                        gr.Markdown("### 1) Input")
-                        input_files = gr.File(
-                            label="Upload PDFs or a ZIP (auto-detect & expand)",
-                            file_count="multiple",
-                            file_types=[".pdf", ".zip"],
-                            interactive=True,
-                        )
+            with gr.Column(scale=2):
+                with gr.Row():
+                    doc_select = gr.Dropdown(label="Document", choices=[], interactive=True)
+                    page_select = gr.Number(label="Page (0-indexed)", value=0, precision=0, minimum=0)
+                with gr.Row():
+                    page_img = gr.Image(label="Page Preview (with Grounding Overlay)", type="pil")
+                    with gr.Tabs():
+                        with gr.Tab("Markdown Preview"):
+                            md_preview = gr.Markdown()
+                        with gr.Tab("Raw Markdown"):
+                            raw_md = gr.Code(language="markdown")
+                        with gr.Tab("Grounding JSON"):
+                            grounding_json = gr.Code(language="json")
 
-                        gr.Markdown("### 2) General Options")
-                        language_selector = gr.CheckboxGroup(
-                            choices=["vi", "en", "fr", "de", "es"],
-                            value=["vi", "en"],
-                            label="Languages",
-                        )
-                        log_mode = gr.Radio(
-                            choices=["Basic", "Advanced"],
-                            value="Basic",
-                            label="Log display mode",
-                        )
+        def _render_page_view(
+            results_map: dict[str, OCRResult],
+            doc_name: str | None,
+            page_idx: int,
+            render_dpi: int,
+        ):
+            if not doc_name or doc_name not in results_map:
+                return None, "", "", "[]"
+            res = results_map[doc_name]
+            idx = max(0, min(int(page_idx or 0), max(0, len(res.pages) - 1)))
+            page = res.pages[idx] if res.pages else None
+            if page is None:
+                return None, "", "", "[]"
 
-                        start_button = gr.Button("Start Processing", variant="primary")
+            try:
+                rendered = render_page_to_bytes(
+                    res.source_path, page.page_num, res.total_pages, dpi=int(render_dpi)
+                )
+                img = Image.open(io.BytesIO(rendered.image_bytes)).convert("RGB")
+                if page.grounding:
+                    img = draw_grounding_overlay(img, page.grounding)
+            except Exception:
+                img = None
 
-                    with gr.Column(scale=2):
-                        gr.Markdown("### 3) Live Log & Progress")
-                        progress_html = gr.HTML(value=_progress_shell())
-                        log_output = gr.Textbox(label="Processing Log", lines=18, interactive=False)
+            g_json = json.dumps([b.to_dict() for b in page.grounding], indent=2, ensure_ascii=False)
+            return img, page.text, page.text, g_json
 
-                gr.Markdown("### 4) Processed files")
-                results_table = gr.DataFrame(
-                    headers=["File Name", "Status", "Source Path"],
-                    datatype=["str", "str", "str"],
-                    label="Click a row to view content",
-                    interactive=True,
+        def _run_batch(files, url, key, model, mode, conc, render_dpi):
+            if not files:
+                return (
+                    {},
+                    gr.update(choices=[], value=None),
+                    0,
+                    None,
+                    "",
+                    "",
+                    "[]",
+                    "Upload at least one file.",
+                    None,
                 )
 
-                gr.Markdown("### 5) View content")
-                text_viewer = gr.Textbox(label="File content", lines=20, interactive=False)
-
-            with gr.Tab("Settings"):
-                env_info = gr.Markdown(
-                    f"**Detected:** {defaults['env']} | "
-                    f"CPU cores: {defaults['cpu_cores']} | "
-                    f"VRAM: {defaults['vram_gb']} GiB",
-                    visible=True,
+            session_dir = Path(tempfile.mkdtemp(prefix="paraocr_v3_"))
+            input_dir = session_dir / "inputs"
+            extracted = _extract_uploads(files, input_dir)
+            if not extracted:
+                return (
+                    {},
+                    gr.update(choices=[], value=None),
+                    0,
+                    None,
+                    "",
+                    "",
+                    "[]",
+                    "No supported files found.",
+                    None,
                 )
 
-                cpu_workers = gr.Slider(
-                    minimum=1,
-                    maximum=_cpu_core_count(),
-                    step=1,
-                    value=defaults["cpu_workers"],
-                    label="CPU Workers",
-                )
-                gpu_workers = gr.Slider(
-                    minimum=0,
-                    maximum=8,
-                    step=1,
-                    value=defaults["gpu_workers"],
-                    label="GPU Workers",
-                )
-                gpu_batch_size = gr.Slider(
-                    minimum=1,
-                    maximum=64,
-                    step=1,
-                    value=defaults["gpu_batch_size"],
-                    label="GPU Batch Size (images/job)",
-                )
-                cpu_chunk_size = gr.Slider(
-                    minimum=1,
-                    maximum=128,
-                    step=1,
-                    value=defaults["cpu_chunk_size"],
-                    label="CPU Chunk Size",
-                )
+            out_jsonl = session_dir / "results.jsonl"
+            collected: dict[str, OCRResult] = {}
 
-        # Wire up actions
-        start_button.click(
-            fn=handle_run,
-            inputs=[input_files, language_selector, log_mode, cpu_workers, gpu_workers, gpu_batch_size, cpu_chunk_size],
-            outputs=[log_output, results_table, progress_html],
+            cfg = OCRConfig(
+                input_dir=input_dir,
+                output_path=out_jsonl,
+                export_markdown=True,
+                markdown_output_dir=session_dir / "markdown",
+                render=RenderConfig(dpi=int(render_dpi)),
+                inference=InferenceConfig(
+                    base_url=url.strip(),
+                    api_key=key.strip() or "EMPTY",
+                    model=model.strip(),
+                    mode=mode,
+                    concurrency=int(conc),
+                ),
+            )
+
+            pipeline = OCRPipeline(
+                cfg,
+                show_progress=False,
+                on_file_complete=lambda r: collected.__setitem__(Path(r.source_path).name, r),
+            )
+            stats = pipeline.run()
+
+            doc_names = sorted(collected.keys())
+            first_doc = doc_names[0] if doc_names else None
+            img, md, raw, g_json = _render_page_view(collected, first_doc, 0, render_dpi)
+            summary = (
+                f"**Done in {stats.wall_seconds:.2f}s** ({stats.pages_per_second:.2f} pages/s) — "
+                f"OCR: {stats.files_ocr}, Native: {stats.files_native_text}, Failed: {stats.files_failed}"
+            )
+            return (
+                collected,
+                gr.update(choices=doc_names, value=first_doc),
+                0,
+                img,
+                md,
+                raw,
+                g_json,
+                summary,
+                str(out_jsonl) if out_jsonl.exists() else None,
+            )
+
+        run_btn.click(
+            fn=_run_batch,
+            inputs=[files_in, base_url, api_key, model_dd, mode_radio, concurrency, dpi],
+            outputs=[
+                results_state,
+                doc_select,
+                page_select,
+                page_img,
+                md_preview,
+                raw_md,
+                grounding_json,
+                status_md,
+                jsonl_out,
+            ],
+        )
+        doc_select.change(
+            fn=_render_page_view,
+            inputs=[results_state, doc_select, page_select, dpi],
+            outputs=[page_img, md_preview, raw_md, grounding_json],
+        )
+        page_select.change(
+            fn=_render_page_view,
+            inputs=[results_state, doc_select, page_select, dpi],
+            outputs=[page_img, md_preview, raw_md, grounding_json],
         )
 
-        results_table.select(fn=view_file_content, inputs=results_table, outputs=text_viewer)
+    return demo
 
-    app.launch(debug=True, share=in_colab())
 
-if __name__ == "__main__":
-    launch_webui()
+def launch_webui(
+    *,
+    server_name: str = "127.0.0.1",
+    server_port: int = 7860,
+    share: bool = False,
+    default_base_url: str = "http://127.0.0.1:8000/v1",
+    default_model: str = DEFAULT_MODEL,
+) -> None:
+    demo = build_webui(default_base_url=default_base_url, default_model=default_model)
+    demo.launch(server_name=server_name, server_port=server_port, share=share)

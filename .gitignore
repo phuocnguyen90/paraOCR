@@ -181,6 +181,10 @@ cython_debug/
 .cursorindexingignore
 tests/data
 tests/data2
+datasets/
+*.state.db
+*.state.db-wal
+*.state.db-shm
 
 *.jsonl
 *.zip
