@@ -25,6 +25,7 @@ Evaluated on a **25-page stratified Vietnamese slice** of [`GreenNode/VieDocOCR-
 | **`nvidia/Nemotron-3.5-Parse`** | ~0.9B | 45 s (`0.56 p/s`) | 0.223 | 0.228 | 0.359 | 0.366 | 0.761 | **0.98×** |
 | **`opendatalab/MinerU2.5-2509-1.2B`** *(1-pass)* | 1.2B | 126 s (`0.20 p/s`) | 2.918 | 0.368 | 3.642 | 0.883 | 0.175 | 7.92× |
 
+- **Warm CUDA-graph peak (RTX 3060 12 GB):** With a warm `paraocr serve lighton-0.8b --max-num-seqs 24` server (no `--enforce-eager`), `LightOnOCR-3-0.8B` runs the 25-page batch in **17.90 s (`1.40 pages/s`, `930 tok/s` decode)** — **2.7× faster than v2.2 EasyOCR** (`0.52 p/s`) and **1.65× faster than v2.2 Tesseract** (`0.85 p/s`).
 - **Best all-rounder for Vietnamese:** `lighton-0.8b` wins 4 of 5 categories (`meddies_table` 0.052 WER, `mdpvi_digital` 0.162 WER, `mdpvi_mixed` 0.235 WER, `handwriting` 0.515 WER) in just 1.63 GiB VRAM.
 - **Fastest / best clean prose:** `paddleocr-vl-1.6` is fastest overall (0.61 p/s); `nemotron-3.5-parse` leads clean printed prose (`0.028` WER / `0.006` CER) and is ideal for English/European pipelines.
 

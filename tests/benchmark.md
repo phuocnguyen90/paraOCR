@@ -118,6 +118,20 @@ To attribute WER accurately across document types and file formats, we evaluated
 > - **`MinerU2.5-2509-1.2B`** requires its two-stage `mineru-vl-utils` crop pipeline + `MinerULogitsProcessor` — in single-pass full-page mode it suffers repetition loops (especially on handwriting) and poor Vietnamese diacritic accuracy.
 > - **Pipeline note:** Wrapping pages as `.pdf` and streaming through PyMuPDF → in-memory JPEG (`1540px` cap) caused **zero accuracy loss** relative to lossless `.png` inputs.
 
+### Warm Engine Throughput vs. paraOCR v2.2 (RTX 3060 12 GB, CUDA Graphs Enabled)
+
+To compare fairly against v2.2's pre-warmed benchmarks, we ran `LightOnOCR-3-0.8B` against an already-warm `paraocr serve lighton-0.8b --gpu-memory-utilization 0.72 --max-model-len 4096 --max-num-seqs 24` instance (**CUDA graphs enabled**, no `--enforce-eager`, `-c 24`) on the 25-page stratified `VieDocOCR-Benchmark` slice:
+
+| Engine / Generation | Backend / Model | Mode | Throughput (pages/s) | Decode Tok/s | Output Capability |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| **paraOCR v3 (2026)** | **`LightOnOCR-3-0.8B` (vLLM, warm + CUDA graphs)** | Continuous batch (`-c 24`) | **1.40 p/s** *(17.90 s / 25p)* | **930 tok/s** *(16,647 out tok)* | Full Markdown, HTML/LaTeX tables, VN diacritics (`0.052` table WER) |
+| paraOCR v3 (2026) | `LightOnOCR-3-0.8B` (vLLM, `--enforce-eager`) | Continuous batch (`-c 16`) | 0.51 p/s *(49 s / 25p)* | ~340 tok/s | Same as above (eager mode, no CUDA graphs) |
+| paraOCR v2.2 (2025) | `PaddleOCR` (`lang=latin`) | 3× GPU workers (`b=16`) | 2.14 p/s *(28.07 s / 60p)* | — | Plain text only (lower VN accuracy) |
+| paraOCR v2.2 (2025) | `Tesseract` (`vi+en`) | 10× CPU workers | 0.85 p/s *(71.02 s / 60p)* | — | Plain text only |
+| paraOCR v2.2 (2025) | `EasyOCR` (`vi+en`, greedy) | 3× GPU workers (`b=16`) | 0.52 p/s *(116.0 s / 60p)* | — | Plain text only |
+
+> **Warm v3 takeaway:** Enabling CUDA graphs (omitting `--enforce-eager`) gives a **2.7× speedup** over eager mode (`0.51` → **`1.40 p/s`**, **`930 tok/s`** decode on an RTX 3060 12 GB), making `LightOnOCR-3-0.8B` **2.7× faster than v2.2 EasyOCR** and **1.65× faster than v2.2 Tesseract** while delivering structured Markdown/tables instead of raw text.
+
 ---
 
 ## 5. Reproduction Commands
