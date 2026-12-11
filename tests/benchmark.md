@@ -138,17 +138,19 @@ To compare fairly against v2.2's pre-warmed benchmarks, we ran `LightOnOCR-3-0.8
 
 Evaluated on an **Intel Core i5-12400F (6 cores / 12 threads, AVX2, 22 GiB RAM)** against `meddies_text_00.pdf` (1 dense Vietnamese page), comparing `llama.cpp` (`ghcr.io/ggml-org/llama.cpp:server` `v1.1.1-dev`, `-t 6 -fa on`, `Q4_K_M` + `Q8_0` mmproj) against `vllm/vllm-openai-cpu:latest-x86_64` (`--dtype bfloat16`, `--shm-size=2g`):
 
-| Engine | Model | Quant | Startup | Latency / Page | Throughput | End-to-End Tok/s | RAM | vs. Warm RTX 3060 |
+| Engine | Model | Quant / Batch | Startup | Effective Latency / Page | Throughput | End-to-End Tok/s | RAM | vs. Warm RTX 3060 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`llama.cpp`** | **`LightOnOCR-3-0.8B`** | `Q4_K_M` + `Q8_0` | **3 s** | **35.4 s** | **0.028 p/s** | **23.0 tok/s** *(815 out)* | **0.78 GiB** | ~50× slower *(**3.8× faster** than vLLM CPU)* |
-| **`llama.cpp`** | **`PaddleOCR-VL-1.6`** | `Q4_K_M` + `Q8_0` | **2 s** | 42.9 s | 0.023 p/s | **25.4 tok/s** *(1,092 out)* | **1.03 GiB** | ~60× slower *(**3.6× faster** than vLLM CPU; `0.008` CER / `0.026` WER / `0.975` F1)* |
-| `vllm-cpu` | `LightOnOCR-3-0.8B` | `BF16` | 42 s | 135.3 s | 0.0074 p/s | 6.01 tok/s *(813 out)* | ~8.0 GiB | ~190× slower |
-| `vllm-cpu` | `PaddleOCR-VL-1.6` | `BF16` | 35 s | 154.9 s | 0.0065 p/s | 7.06 tok/s *(1,093 out)* | 8.46 GiB | ~100–150× slower |
-| `vllm-cpu` | `Nemotron-3.5-Parse` | `BF16` | 33 s | 200.7 s | 0.0050 p/s | 8.83 tok/s *(1,772 out)* | 7.84 GiB | ~110–150× slower |
+| **`llama.cpp`** | **`LightOnOCR-3-0.8B`** | `Q4_K_M` (`-np 4`, 5p) | **3 s** | **22.6 s** *(113.1 s / 5p)* | **0.044 p/s** | **29.0 tok/s** *(3,284 out)* | **1.33 GiB** | **~32× slower** *(**6.0× faster** than vLLM CPU)* |
+| **`llama.cpp`** | **`LightOnOCR-3-0.8B`** | `Q4_K_M` (`-np 1`, 1p) | **3 s** | 35.4 s | 0.028 p/s | 23.0 tok/s *(815 out)* | **0.78 GiB** | ~50× slower *(3.8× faster than vLLM CPU)* |
+| **`llama.cpp`** | **`PaddleOCR-VL-1.6`** | `Q4_K_M` (`-np 1`, 1p) | **2 s** | 42.9 s | 0.023 p/s | 25.4 tok/s *(1,092 out)* | **1.03 GiB** | ~60× slower *(3.6× faster than vLLM CPU; `0.008` CER / `0.026` WER)* |
+| `vllm-cpu` | `LightOnOCR-3-0.8B` | `BF16` (`c=1`, 1p) | 42 s | 135.3 s | 0.0074 p/s | 6.01 tok/s *(813 out)* | ~8.0 GiB | ~190× slower |
+| `vllm-cpu` | `PaddleOCR-VL-1.6` | `BF16` (`c=1`, 1p) | 35 s | 154.9 s | 0.0065 p/s | 7.06 tok/s *(1,093 out)* | 8.46 GiB | ~100–150× slower |
+| `vllm-cpu` | `Nemotron-3.5-Parse` | `BF16` (`c=1`, 1p) | 33 s | 200.7 s | 0.0050 p/s | 8.83 tok/s *(1,772 out)* | 7.84 GiB | ~110–150× slower |
 
 **Verdict:**
-- **`llama.cpp` (`Q4_K_M` + `Q8_0` mmproj) destroys BF16 `vllm-cpu` on AVX2 CPUs:** **3.6–3.8× faster** (`23–25 tok/s` vs `6–9 tok/s`), **~10× lower RAM** (`0.78–1.03 GiB` vs `8.0–8.5 GiB`), **2–3 s startup** (vs 33–42 s), and virtually lossless Vietnamese accuracy (`0.008` CER / `0.026` WER on `PaddleOCR-VL-1.6 Q4_K_M`).
-- **Practicality:** At **~35–43 s/page** on a 6-core AVX2 CPU, `llama.cpp` CPU serving is very usable for **low-volume / edge / laptop OCR** (tens of pages, <1 GiB RAM, zero GPU), while bulk multi-hundred-page batches still strongly favor a GPU (`1.40 p/s`, `930 tok/s` on RTX 3060).
+- **`llama.cpp` (`Q4_K_M` + `-np 4` continuous batching) is the clear CPU champion:** **6.0× faster** than BF16 `vllm-cpu` (`0.044` vs `0.0074 p/s`), **1.57× faster** than `-np 1` (`22.6 s` vs `35.4 s/page`), **~6× lower RAM** (`1.33 GiB` vs `8.0 GiB`), and **3 s startup**.
+- **4-bit `Q4_K_M` Vietnamese accuracy:** Near-lossless on clean prose (`0.004` CER / `0.018` WER / `0.982` bagF1) and complex tables (`0.021` CER / `0.026` WER / `0.978` bagF1), making `paraOCR` + `llama-server -np 4` genuinely practical for CPU-only / laptop / edge OCR (~2.6 pages/min in 1.3 GiB RAM).
+- **Bulk batches still belong on GPU:** A warm RTX 3060 (`1.40 p/s`, `930 tok/s`) is **~32× faster** than batched 6-core AVX2 CPU.
 - **Integration note:** For Qwen3.5-based `LightOnOCR-3` GGUFs in `llama-server`, pass `--reasoning-format none` (and `paraOCR` v3 also falls back to `reasoning_content` automatically).
 
 ---
