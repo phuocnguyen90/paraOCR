@@ -86,30 +86,37 @@ To attribute WER accurately across document types and file formats, we evaluated
 
 ### Overall Stratified Scores (25 Pages, 0 Failures)
 
-| Model | Inference Wall Time | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ | Stability (Mean/Med) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`lightonai/LightOnOCR-3-0.8B`** | 49 s (`0.51 p/s`) | **0.161** | **0.092** | **0.205** | **0.109** | **0.856** | 1.74× |
-| **`nvidia/Nemotron-3.5-Parse`** | **45 s** (`0.56 p/s`) | 0.223 | 0.228 | 0.359 | 0.366 | 0.761 | **0.98×** |
+| Model | Params | Inference Wall Time | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ | Stability (Mean/Med) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`lightonai/LightOnOCR-3-0.8B`** | 0.8B | 49 s (`0.51 p/s`) | **0.161** | **0.092** | **0.205** | **0.109** | **0.856** | 1.74× |
+| **`PaddlePaddle/PaddleOCR-VL-1.6`** | 0.9B | **41 s** (`0.61 p/s`) | 0.180 | 0.155 | 0.309 | 0.227 | 0.785 | 1.16× |
+| **`nvidia/Nemotron-3.5-Parse`** | ~0.9B | 45 s (`0.56 p/s`) | 0.223 | 0.228 | 0.359 | 0.366 | 0.761 | **0.98×** |
+| **`opendatalab/MinerU2.5-2509-1.2B`** *(1-pass)* | 1.2B | 126 s (`0.20 p/s`) | 2.918 | 0.368 | 3.642 | 0.883 | 0.175 | 7.92× |
 
-### Attribution by Document Category
+### Attribution by Document Category (WER ↓ / bagF1 ↑)
 
-| Category | Files | `LightOnOCR-3-0.8B` (CER / WER / bagF1) | `Nemotron-3.5-Parse` (CER / WER / bagF1) | Key Takeaway |
-| :--- | :---: | :---: | :---: | :--- |
-| `meddies_text` *(clean VN admin/fin prose)* | 5 | 0.029 / 0.063 / 0.956 | **0.006 / 0.028 / 0.977** | Nemotron-3.5-Parse excels on crisp printed prose (`0.006` CER) |
-| `meddies_table` *(VN `rowspan`/`colspan` tables)* | 5 | **0.098 / 0.052 / 0.962** | 0.252 / 0.285 / 0.842 | LightOnOCR-3-0.8B delivers **5.5× lower WER** on complex Vietnamese tables |
-| `mdpvi_digital` *(academic papers)* | 5 | **0.145 / 0.162 / 0.930** | 0.326 / 0.418 / 0.856 | LightOnOCR-3-0.8B delivers **2.6× lower WER** on multi-block academic layouts |
-| `mdpvi_mixed` *(bent/blurred camera photos)* | 5 | **0.235 / 0.235 / 0.894** | 0.314 / 0.485 / 0.682 | LightOnOCR-3-0.8B is **2.1× better** on distorted/blurry camera scans |
-| `handwriting` *(HANDS-VNOnDB)* | 5 | **0.300 / 0.515 / 0.538** | 0.218 / 0.580 / 0.449 | Both struggle on cursive Vietnamese handwriting (use a dedicated HTR model) |
+| Category | Files | `LightOnOCR-3-0.8B` | `PaddleOCR-VL-1.6` | `Nemotron-3.5-Parse` | `MinerU2.5-1.2B` *(1-pass)* |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `meddies_text` *(clean VN admin/fin prose)* | 5 | 0.063 / 0.956 | 0.055 / 0.949 | **0.028 / 0.977** | 0.857 / 0.180 |
+| `meddies_table` *(VN `rowspan`/`colspan` tables)* | 5 | **0.052 / 0.962** | 0.127 / 0.924 | 0.285 / 0.842 | 0.625 / 0.391 |
+| `mdpvi_digital` *(academic papers)* | 5 | **0.162 / 0.930** | 0.387 / 0.903 | 0.418 / 0.856 | 1.586 / 0.174 |
+| `mdpvi_mixed` *(bent/blurred camera photos)* | 5 | **0.235 / 0.894** | 0.314 / 0.776 | 0.485 / 0.682 | 3.122 / 0.102 |
+| `handwriting` *(HANDS-VNOnDB)* | 5 | **0.515 / 0.538** | 0.663 / 0.376 | 0.580 / 0.449 | 12.018 / 0.026 |
 
-### Attribution by File Format
+### Attribution by File Format (WER ↓ / bagF1 ↑)
 
-| File Format | Files | `LightOnOCR-3-0.8B` (CER / WER / bagF1) | `Nemotron-3.5-Parse` (CER / WER / bagF1) |
-| :--- | :---: | :---: | :---: |
-| `.pdf` | 10 | **0.129 / 0.152 / 0.906** | 0.255 / 0.386 / 0.765 |
-| `.jpg` | 5 | **0.158 / 0.224 / 0.843** | 0.177 / 0.331 / 0.783 |
-| `.png` | 10 | **0.195 / 0.249 / 0.813** | 0.215 / 0.346 / 0.746 |
+| File Format | Files | `LightOnOCR-3-0.8B` | `PaddleOCR-VL-1.6` | `Nemotron-3.5-Parse` | `MinerU2.5-1.2B` *(1-pass)* |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `.pdf` | 10 | **0.152 / 0.906** | 0.303 / 0.820 | 0.386 / 0.765 | 4.119 / 0.100 |
+| `.jpg` | 5 | 0.224 / 0.843 | **0.206 / 0.861** | 0.331 / 0.783 | 1.156 / 0.161 |
+| `.png` | 10 | **0.249 / 0.813** | 0.366 / 0.713 | 0.346 / 0.746 | 4.407 / 0.256 |
 
-> **Pipeline note:** Wrapping pages as `.pdf` and streaming through PyMuPDF → in-memory JPEG (`1540px` cap) caused **zero accuracy loss** relative to lossless `.png` inputs.
+> **Key takeaways:**
+> - **`LightOnOCR-3-0.8B`** wins **4 of 5 Vietnamese categories** (`meddies_table`, `mdpvi_digital`, `mdpvi_mixed`, `handwriting`) and leads overall WER (`0.205`), CER (`0.161`), and bagF1 (`0.856`).
+> - **`PaddleOCR-VL-1.6`** is the fastest on the 25-page slice (**41 s / 0.61 p/s**) with dramatically better stability (`1.16×` vs `3.13×` on legacy PaddleOCR-VL) and strong printed/table scores (`0.055` / `0.127` WER) even in single-pass mode.
+> - **`Nemotron-3.5-Parse`** is #1 on clean printed Vietnamese prose (`0.028` WER / `0.006` CER / `0.977` bagF1) but degrades on complex Vietnamese tables and distorted camera scans.
+> - **`MinerU2.5-2509-1.2B`** requires its two-stage `mineru-vl-utils` crop pipeline + `MinerULogitsProcessor` — in single-pass full-page mode it suffers repetition loops (especially on handwriting) and poor Vietnamese diacritic accuracy.
+> - **Pipeline note:** Wrapping pages as `.pdf` and streaming through PyMuPDF → in-memory JPEG (`1540px` cap) caused **zero accuracy loss** relative to lossless `.png` inputs.
 
 ---
 

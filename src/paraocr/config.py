@@ -17,6 +17,8 @@ MODEL_PRESETS: dict[str, str] = {
     "lighton-1b": "lightonai/LightOnOCR-3-1B",
     "lighton-4b": "lightonai/LightOnOCR-3-4B",
     "nemotron-3.5-parse": "nvidia/Nemotron-3.5-Parse",
+    "paddleocr-vl-1.6": "PaddlePaddle/PaddleOCR-VL-1.6",
+    "mineru2.5": "opendatalab/MinerU2.5-2509-1.2B",
 }
 
 
