@@ -94,11 +94,12 @@ paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b -c 16
 
 ### 3. Using `llama.cpp` (`llama-server`) or Any External Endpoint
 ```bash
-# Start llama-server with LightOnOCR-3 GGUF + mmproj
+# Start llama-server with LightOnOCR-3 GGUF + mmproj (CPU or GPU)
 llama-server \
-  -m ./LightOnOCR-3-0.8B-Q8_0.gguf \
-  --mmproj ./mmproj-LightOnOCR-3-0.8B-F16.gguf \
-  --port 8000 -np 8 -fa on
+  -m ./LightOnOCR-3-0.8B.Q4_K_M.gguf \
+  --mmproj ./LightOnOCR-3-0.8B.mmproj-q8_0.gguf \
+  --reasoning-format none \
+  --port 8000 -np 4 -fa on
 
 # Point paraOCR at it
 paraocr run -i ./my_docs -o ./results.jsonl \

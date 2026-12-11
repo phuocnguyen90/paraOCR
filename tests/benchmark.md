@@ -134,19 +134,22 @@ To compare fairly against v2.2's pre-warmed benchmarks, we ran `LightOnOCR-3-0.8
 
 ---
 
-## 7. vLLM CPU Feasibility Benchmark (Intel Core i5-12400F, 6C/12T AVX2)
+## 7. CPU Serving Feasibility: `llama.cpp` (GGUF Q4_K_M) vs. `vllm-cpu` (BF16)
 
-To evaluate whether SOTA ~1B VLM OCR models can be served reasonably on CPU without a GPU, we ran all three models inside the official `vllm/vllm-openai-cpu:latest-x86_64` Docker container (`--shm-size=2g`, `VLLM_CPU_KVCACHE_SPACE=4`, `--dtype bfloat16`, `--enforce-eager`) on an **Intel Core i5-12400F (6 cores / 12 threads, AVX2, 22 GiB RAM)** against `meddies_text_00.pdf` (1 dense Vietnamese page):
+Evaluated on an **Intel Core i5-12400F (6 cores / 12 threads, AVX2, 22 GiB RAM)** against `meddies_text_00.pdf` (1 dense Vietnamese page), comparing `llama.cpp` (`ghcr.io/ggml-org/llama.cpp:server` `v1.1.1-dev`, `-t 6 -fa on`, `Q4_K_M` + `Q8_0` mmproj) against `vllm/vllm-openai-cpu:latest-x86_64` (`--dtype bfloat16`, `--shm-size=2g`):
 
-| Model | Startup | Latency / Page | Throughput | Tokens (In → Out) | End-to-End Tok/s | Container RAM | vs. Warm RTX 3060 GPU |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`lightonai/LightOnOCR-3-0.8B`** | 42 s | **135.3 s** (~2.3 min) | **0.0074 p/s** | 1,646 → 813 | 6.01 tok/s | ~8.0 GiB | **~190× slower** (`1.40 p/s` GPU) |
-| **`PaddlePaddle/PaddleOCR-VL-1.6`** | 35 s | 154.9 s (~2.6 min) | 0.0065 p/s | 1,273 → 1,093 | 7.06 tok/s | 8.46 GiB | ~100–150× slower |
-| **`nvidia/Nemotron-3.5-Parse`** | 33 s | 200.7 s (~3.3 min) | 0.0050 p/s | 1,754 → 1,772 | **8.83 tok/s** | 7.84 GiB | ~110–150× slower |
+| Engine | Model | Quant | Startup | Latency / Page | Throughput | End-to-End Tok/s | RAM | vs. Warm RTX 3060 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`llama.cpp`** | **`LightOnOCR-3-0.8B`** | `Q4_K_M` + `Q8_0` | **3 s** | **35.4 s** | **0.028 p/s** | **23.0 tok/s** *(815 out)* | **0.78 GiB** | ~50× slower *(**3.8× faster** than vLLM CPU)* |
+| **`llama.cpp`** | **`PaddleOCR-VL-1.6`** | `Q4_K_M` + `Q8_0` | **2 s** | 42.9 s | 0.023 p/s | **25.4 tok/s** *(1,092 out)* | **1.03 GiB** | ~60× slower *(**3.6× faster** than vLLM CPU; `0.008` CER / `0.026` WER / `0.975` F1)* |
+| `vllm-cpu` | `LightOnOCR-3-0.8B` | `BF16` | 42 s | 135.3 s | 0.0074 p/s | 6.01 tok/s *(813 out)* | ~8.0 GiB | ~190× slower |
+| `vllm-cpu` | `PaddleOCR-VL-1.6` | `BF16` | 35 s | 154.9 s | 0.0065 p/s | 7.06 tok/s *(1,093 out)* | 8.46 GiB | ~100–150× slower |
+| `vllm-cpu` | `Nemotron-3.5-Parse` | `BF16` | 33 s | 200.7 s | 0.0050 p/s | 8.83 tok/s *(1,772 out)* | 7.84 GiB | ~110–150× slower |
 
 **Verdict:**
-- **Batch OCR on consumer AVX2 CPU via `vllm-cpu` is not practical:** All 3 models run cleanly with 0 errors and ~8 GiB RAM, but at **6–9 tok/s (2.3–3.3 min/page)** — roughly **115× slower than v2.2 CPU Tesseract (`0.85 p/s`)** and **~190× slower than a warm RTX 3060 (`1.40 p/s`)**.
-- **If you must run without an NVIDIA GPU:** Use **4-bit/8-bit GGUF via `llama.cpp` (`llama-server`)** (much faster on AVX2 CPUs and Apple Silicon Metal), or server CPUs with **Intel AMX / AVX-512 BF16** instructions.
+- **`llama.cpp` (`Q4_K_M` + `Q8_0` mmproj) destroys BF16 `vllm-cpu` on AVX2 CPUs:** **3.6–3.8× faster** (`23–25 tok/s` vs `6–9 tok/s`), **~10× lower RAM** (`0.78–1.03 GiB` vs `8.0–8.5 GiB`), **2–3 s startup** (vs 33–42 s), and virtually lossless Vietnamese accuracy (`0.008` CER / `0.026` WER on `PaddleOCR-VL-1.6 Q4_K_M`).
+- **Practicality:** At **~35–43 s/page** on a 6-core AVX2 CPU, `llama.cpp` CPU serving is very usable for **low-volume / edge / laptop OCR** (tens of pages, <1 GiB RAM, zero GPU), while bulk multi-hundred-page batches still strongly favor a GPU (`1.40 p/s`, `930 tok/s` on RTX 3060).
+- **Integration note:** For Qwen3.5-based `LightOnOCR-3` GGUFs in `llama-server`, pass `--reasoning-format none` (and `paraOCR` v3 also falls back to `reasoning_content` automatically).
 
 ---
 

@@ -120,7 +120,7 @@ class AsyncVLMClient:
                 raw_text = ""
                 if choices:
                     msg = choices[0].get("message") or {}
-                    raw_text = (msg.get("content") or "").strip()
+                    raw_text = (msg.get("content") or msg.get("reasoning_content") or "").strip()
 
                 usage = data.get("usage") or {}
                 prompt_tokens = int(usage.get("prompt_tokens") or 0)
