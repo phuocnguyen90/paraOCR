@@ -40,4 +40,14 @@ Complete architectural modernization of `paraOCR` for the late-2026 Vision-Langu
 ---
 
 ## [2.2.0] - 2025-09-19
-- Stabilized multi-process CPU/GPU batching pipeline with EasyOCR, PaddleOCR, and Tesseract adapters and Gradio 4 Web UI.
+
+### Summary
+Final stable release of the classical multi-process CPU/GPU OCR architecture (`EasyOCR`, `PaddleOCR`, `Tesseract`, `VietOCR`).
+
+### Highlights (v2.0 – v2.2)
+- **Parallel CPU/GPU Architecture**: Separate `spawn` pools for PyMuPDF page rendering (`--workers`) and concurrent GPU OCR workers (`--gpu-workers`, `--gpu-batch-size`).
+- **Pluggable Classical Backends**: Added EasyOCR, PaddleOCR, Tesseract, and VietOCR adapters with flexible JSON / `key=value` `--ocr-backend-kwargs` parsing and GPU initialization fixes.
+- **Gradio 4 Web UI & Colab Support**: Launched `paraocr webui` with live log streaming, progress bar, ZIP auto-expansion, and Google Colab notebook (`paraOCR_WebUI.ipynb`).
+- **Disk Render & Page Caching**: Added manifest + PNG/TXT caching, native PDF text quality checks (`vi_full.txt`), and performance/error JSONL logging.
+- **Classical OCR Benchmarks**: Achieved **~2.61×** speedup over vanilla Tesseract, **~1.56×** over vanilla EasyOCR, and **~1.05×** over vanilla PaddleOCR on a 10-file (~60-page) Vietnamese/English dataset (preserved in `tests/benchmark.md`).
+- **v2.2.0 Fix**: Resolved GPU batching and draining race conditions in `parallel.py` and `processors.py`.

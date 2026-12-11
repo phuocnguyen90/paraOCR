@@ -144,3 +144,29 @@ paraocr run \
   --temperature 0 --managed-vllm --gpu-memory-utilization 0.72 \
   --max-model-len 8744 --max-num-seqs 16 --enforce-eager --no-native-text -c 16
 ```
+
+---
+
+## Historical Archive: paraOCR v2.2 Benchmarks (2025 — Classical OCR)
+
+Preserved from `v2.2.0` (`b1172b0`) for historical reference comparing the legacy multi-process classical OCR pipeline against vanilla single-threaded runs.
+
+**Dataset:** `tests/data` (10 files ≈ 60 pages)  
+**Settings:** CPU workers = 10, GPU workers = 3, GPU batch size = 16, DPI = 200, languages = `vi en` *(model download time excluded)*
+
+| Backend | Mode | Wall time (s) | Pages | Throughput (pages/s) | Notes |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **PaddleOCR** | **paraOCR** | **28.07** | 60 | **2.14** | `lang=latin` |
+| PaddleOCR | vanilla | 29.33 | 60 | 2.05 | |
+| **Tesseract** | **paraOCR** | **71.02** | 60 | **0.85** | |
+| Tesseract | vanilla | 185.31 | 60 | 0.32 | |
+| **EasyOCR** | **paraOCR** | **116.00** | 60 | **0.52** | decoder=`greedy` |
+| EasyOCR | vanilla | 181.12 | 60 | 0.33 | |
+
+**Speedups (paraOCR v2.2 vs vanilla):**
+- Tesseract: **~2.61×** (`185.31 s` → `71.02 s`)
+- EasyOCR (greedy): **~1.56×** (`181.12 s` → `116.00 s`)
+- PaddleOCR: **~1.05×** (`29.33 s` → `28.07 s`)
+
+> Note: PaddleOCR's fastest v2.2 setting used `lang=la` (fast, but lower Vietnamese diacritic accuracy than Vietnamese-capable VLM models in v3).
+
