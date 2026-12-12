@@ -90,6 +90,11 @@ def build_webui(
                     value=default_model,
                     allow_custom_value=True,
                 )
+                custom_prompt = gr.Textbox(
+                    label="Custom Prompt (optional — auto-filled for PaddleOCR-VL / Nemotron)",
+                    value="OCR:" if "paddleocr-vl" in default_model.lower() else "",
+                    placeholder="Leave empty for LightOnOCR-3 plain/grounding mode",
+                )
                 with gr.Row():
                     mode_radio = gr.Radio(
                         label="LightOnOCR-3 Mode",
@@ -150,7 +155,7 @@ def build_webui(
             g_json = json.dumps([b.to_dict() for b in page.grounding], indent=2, ensure_ascii=False)
             return img, page.text, page.text, g_json
 
-        async def _run_batch(files, url, key, model, mode, conc, render_dpi, max_tok, rep_pen):
+        async def _run_batch(files, url, key, model, prompt_txt, mode, conc, render_dpi, max_tok, rep_pen):
             if not files:
                 yield (
                     {},
@@ -197,11 +202,13 @@ def build_webui(
             out_jsonl = session_dir / "results.jsonl"
             collected: dict[str, OCRResult] = {}
 
+            prompt_clean = (prompt_txt or "").strip()
             inf_cfg = InferenceConfig(
                 base_url=url.strip(),
                 api_key=key.strip() or "EMPTY",
                 model=model.strip(),
                 mode=mode,
+                custom_prompt=prompt_clean if prompt_clean else None,
                 concurrency=int(conc),
                 max_tokens=int(max_tok),
                 repetition_penalty=float(rep_pen),
@@ -273,6 +280,16 @@ def build_webui(
                 str(out_jsonl) if out_jsonl.exists() else None,
             )
 
+        def _auto_prompt_for_model(m: str) -> str:
+            low = (m or "").lower()
+            if "paddleocr-vl" in low:
+                return "OCR:"
+            if "nemotron-3.5-parse" in low:
+                return "</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>"
+            return ""
+
+        model_dd.change(fn=_auto_prompt_for_model, inputs=[model_dd], outputs=[custom_prompt])
+
         run_btn.click(
             fn=_run_batch,
             inputs=[
@@ -280,6 +297,7 @@ def build_webui(
                 base_url,
                 api_key,
                 model_dd,
+                custom_prompt,
                 mode_radio,
                 concurrency,
                 dpi,
