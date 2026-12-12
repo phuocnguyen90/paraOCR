@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 import time
 from typing import Any
 
@@ -19,6 +20,21 @@ from .renderer import RenderedPage
 logger = logging.getLogger("paraocr")
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 409, 429, 500, 502, 503, 504})
+_THINK_BLOCK_RE = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
+_BARE_THINK_OPEN_RE = re.compile(r"^\s*</?think>\s*")
+_BARE_THINK_CLOSE_RE = re.compile(r"\s*</think>\s*$")
+
+
+def _strip_think_tags(text: str) -> str:
+    """Remove stray Qwen3.5 <think> wrappers emitted by llama-server (--reasoning-format none)."""
+    if not text:
+        return ""
+    stripped = _THINK_BLOCK_RE.sub("", text)
+    if stripped.strip():
+        text = stripped
+    text = _BARE_THINK_OPEN_RE.sub("", text)
+    text = _BARE_THINK_CLOSE_RE.sub("", text)
+    return text.strip()
 
 
 def build_chat_payload(
@@ -123,7 +139,9 @@ class AsyncVLMClient:
                 raw_text = ""
                 if choices:
                     msg = choices[0].get("message") or {}
-                    raw_text = (msg.get("content") or msg.get("reasoning_content") or "").strip()
+                    raw_text = _strip_think_tags(
+                        msg.get("content") or msg.get("reasoning_content") or ""
+                    )
 
                 usage = data.get("usage") or {}
                 prompt_tokens = int(usage.get("prompt_tokens") or 0)
