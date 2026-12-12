@@ -260,3 +260,47 @@ def test_vietnamese_benchmark_metrics_and_leaderboard(tmp_path: Path):
     assert "ThanhXuan (ProtonX, 0.6B)" in md
     assert "LightOnOCR-2 (1.0B)" in md
     assert "5.50 p/s" in md
+
+
+def test_strip_think_tags():
+    from paraocr.vlm_client import _strip_think_tags
+
+    assert (
+        _strip_think_tags("<think>\n<table><tr><td>OK</td></tr></table>")
+        == "<table><tr><td>OK</td></tr></table>"
+    )
+    assert _strip_think_tags("<think>reasoning</think>\n# Title") == "# Title"
+    assert _strip_think_tags("<think>\nOnly body\n</think>") == "Only body"
+
+
+def test_smart_md_html_renderer_and_sanitization():
+    from paraocr.webui import detect_output_format, render_smart_preview
+
+    # 1) HTML table with inline Markdown + XSS payload
+    raw_html = (
+        '<table><tr><td colspan="2" onclick="alert(1)">*Cam kết mua ngoại tệ*</td>'
+        "<td><script>alert(2)</script>5.273.045</td></tr></table>"
+    )
+    assert detect_output_format(raw_html) == "html"
+    out = render_smart_preview(raw_html)
+    assert "Rendered: html" in out
+    assert '<td colspan="2"><em>Cam kết mua ngoại tệ</em></td>' in out
+    assert "5.273.045" in out
+    assert "onclick" not in out
+    assert "<script>" not in out
+    assert "alert(2)" not in out
+
+    # 2) Ragged Markdown pipe table wrapped in bare <table>
+    raw_md = "<table>\n| A | B |\n|---|---|\n| 1 | 2 | 3 |\n</table>"
+    assert detect_output_format(raw_md) == "markdown"
+    out_md = render_smart_preview(raw_md)
+    assert "Rendered: markdown" in out_md
+    assert "<td>3</td>" in out_md
+
+    # 3) Mixed Markdown + HTML
+    mixed = "## Heading\n\n<table><tr><td>Cell</td></tr></table>"
+    assert detect_output_format(mixed) == "mixed"
+    out_mixed = render_smart_preview(mixed)
+    assert "Rendered: mixed" in out_mixed
+    assert "<h2>Heading</h2>" in out_mixed
+    assert "<td>Cell</td>" in out_mixed

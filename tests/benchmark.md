@@ -151,7 +151,22 @@ Evaluated on an **Intel Core i5-12400F (6 cores / 12 threads, AVX2, 22 GiB RAM)*
 - **`llama.cpp` (`Q4_K_M` + `-np 4` continuous batching) is the clear CPU champion:** **6.0× faster** than BF16 `vllm-cpu` (`0.044` vs `0.0074 p/s`), **1.57× faster** than `-np 1` (`22.6 s` vs `35.4 s/page`), **~6× lower RAM** (`1.33 GiB` vs `8.0 GiB`), and **3 s startup**.
 - **4-bit `Q4_K_M` Vietnamese accuracy:** Near-lossless on clean prose (`0.004` CER / `0.018` WER / `0.982` bagF1) and complex tables (`0.021` CER / `0.026` WER / `0.978` bagF1), making `paraOCR` + `llama-server -np 4` genuinely practical for CPU-only / laptop / edge OCR (~2.6 pages/min in 1.3 GiB RAM).
 - **Bulk batches still belong on GPU:** A warm RTX 3060 (`1.40 p/s`, `930 tok/s`) is **~32× faster** than batched 6-core AVX2 CPU.
-- **Integration note:** For Qwen3.5-based `LightOnOCR-3` GGUFs in `llama-server`, pass `--reasoning-format none` (and `paraOCR` v3 also falls back to `reasoning_content` automatically).
+- **Integration note:** For Qwen3.5-based `LightOnOCR-3` GGUFs in `llama-server`, pass `--reasoning-format none` (and `paraOCR` v3 also falls back to `reasoning_content` and strips stray `<think>` wrappers automatically).
+
+---
+
+## 8. Google Colab Free Tier (Tesla T4, `sm_75`): `llama-server` CUDA vs. `vLLM`
+
+Evaluated on a **Google Colab Free Tier Tesla T4 (15 GiB VRAM, Turing `sm_75`, CUDA 13.0, Python 3.13)** on a dense 10-row Vietnamese financial table screenshot (~1,036 output HTML tokens):
+
+| Engine | Model & Precision | Server Boot | Vision Prefill | Single-Page Decode | Single-Page Wall Time | Verdict |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **`llama-server` CUDA (`b13171`)** | **`LightOnOCR-3-0.8B` (`Q8_0` + `mmproj-q8_0`)** | **~4 s** | **0.42 s** *(2,292 tok/s)* | **106.3 tok/s** *(9.4 ms/tok)* | **10.32 s** *(1,036 HTML tok)* | **Recommended for T4** *(switch to `Q4_K_M` + `-np 8` for faster single-page & multi-page batching)* |
+| `vLLM 0.35.0` (`--dtype float32`) | `LightOnOCR-3-1B` (`FP32` fallback) | ~145 s | — | ~21.5 tok/s | 22.61 s | Slow (FP32 bypasses T4 FP16 Tensor Cores) |
+| `vLLM 0.35.0` (`--dtype half`) | `LightOnOCR-3-1B` (`FP16`) | ~145 s | — | — | Loop (`klocklock...`) | Unusable (FP16 activation overflow on `sm_75`) |
+| `vLLM 0.35.0` (`--dtype half`) | `LightOnOCR-3-0.8B` (Qwen3.5 GDN) | Hangs | — | — | Hangs in `ptxas` | Unusable (Turing `sm_75` Triton GDN compile stall) |
+
+> **Colab T4 takeaway:** `paraOCR_WebUI.ipynb` automatically detects `sm_75` and deploys prebuilt CUDA `llama-server` (`-ngl 99 -c 32768 -np 8 -fa on`, `Q4_K_M` default or `Q8_0`), cutting install/boot time from **~3 min → ~30 s** and delivering **5× higher decode speed** (`106.3` vs `21.5 tok/s`) with full `LightOnOCR-3-0.8B` Vietnamese HTML-table fidelity.
 
 ---
 

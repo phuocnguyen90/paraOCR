@@ -286,6 +286,11 @@ def _build_webui_parser(subparsers: argparse._SubParsersAction) -> argparse.Argu
         help="Default OpenAI-compatible VLM endpoint shown in the UI",
     )
     p.add_argument("--model", default=DEFAULT_MODEL, help="Default model shown in the UI")
+    p.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debug logging, Gradio debug traces, and Web UI telemetry tab",
+    )
     return p
 
 
@@ -446,12 +451,14 @@ def _cmd_webui(args: argparse.Namespace) -> int:
             f"Web UI requires Gradio. Install with: uv pip install 'paraOCR[webui]' ({exc})"
         ) from exc
 
+    _configure_logging(args.debug)
     launch_webui(
         server_name=args.server_name,
         server_port=args.server_port,
         share=args.share,
         default_base_url=args.base_url,
         default_model=resolve_model_name(args.model),
+        debug=args.debug,
     )
     return 0
 
