@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import multiprocessing
 import time
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -295,7 +296,7 @@ class OCRPipeline:
                     else None
                 )
 
-                async def _producer(executor: ProcessPoolExecutor) -> None:
+                async def _producer(executor: Executor) -> None:
                     render_cfg = self.config.render
                     render_sem = asyncio.Semaphore(max(2, render_cfg.cpu_workers * 2))
 
@@ -413,7 +414,16 @@ class OCRPipeline:
                         queue.task_done()
 
                 try:
-                    with ProcessPoolExecutor(max_workers=self.config.render.cpu_workers) as executor:
+                    use_threads = total_to_ocr <= 4 or self.config.render.cpu_workers <= 1
+                    executor_cm: Executor = (
+                        ThreadPoolExecutor(max_workers=min(4, max(1, total_to_ocr)))
+                        if use_threads
+                        else ProcessPoolExecutor(
+                            max_workers=self.config.render.cpu_workers,
+                            mp_context=multiprocessing.get_context("spawn"),
+                        )
+                    )
+                    with executor_cm as executor:
                         producer_task = asyncio.create_task(_producer(executor))
                         consumer_tasks = [asyncio.create_task(_consumer()) for _ in range(concurrency)]
                         await asyncio.gather(producer_task, *consumer_tasks)

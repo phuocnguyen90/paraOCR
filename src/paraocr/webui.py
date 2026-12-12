@@ -19,6 +19,7 @@ from .models import OCRResult
 from .pipeline import OCRPipeline
 from .renderer import render_page_to_bytes
 from .utils import SUPPORTED_EXTENSIONS, safe_filename
+from .vlm_client import AsyncVLMClient
 
 
 def _extract_uploads(uploaded_files: Any, dest_dir: Path) -> list[Path]:
@@ -142,7 +143,7 @@ def build_webui(
             g_json = json.dumps([b.to_dict() for b in page.grounding], indent=2, ensure_ascii=False)
             return img, page.text, page.text, g_json
 
-        def _run_batch(files, url, key, model, mode, conc, render_dpi):
+        async def _run_batch(files, url, key, model, mode, conc, render_dpi):
             if not files:
                 return (
                     {},
@@ -175,19 +176,35 @@ def build_webui(
             out_jsonl = session_dir / "results.jsonl"
             collected: dict[str, OCRResult] = {}
 
+            inf_cfg = InferenceConfig(
+                base_url=url.strip(),
+                api_key=key.strip() or "EMPTY",
+                model=model.strip(),
+                mode=mode,
+                concurrency=int(conc),
+            )
+            async with AsyncVLMClient(inf_cfg) as check_client:
+                if not await check_client.health_check():
+                    return (
+                        {},
+                        gr.update(choices=[], value=None),
+                        0,
+                        None,
+                        "",
+                        "",
+                        "[]",
+                        f"**Cannot reach VLM server at `{inf_cfg.base_url}`.** "
+                        "Make sure `paraocr serve` or `llama-server` is running.",
+                        None,
+                    )
+
             cfg = OCRConfig(
                 input_dir=input_dir,
                 output_path=out_jsonl,
                 export_markdown=True,
                 markdown_output_dir=session_dir / "markdown",
                 render=RenderConfig(dpi=int(render_dpi)),
-                inference=InferenceConfig(
-                    base_url=url.strip(),
-                    api_key=key.strip() or "EMPTY",
-                    model=model.strip(),
-                    mode=mode,
-                    concurrency=int(conc),
-                ),
+                inference=inf_cfg,
             )
 
             pipeline = OCRPipeline(
@@ -195,15 +212,18 @@ def build_webui(
                 show_progress=False,
                 on_file_complete=lambda r: collected.__setitem__(Path(r.source_path).name, r),
             )
-            stats = pipeline.run()
+            stats = await pipeline.run_async()
 
             doc_names = sorted(collected.keys())
             first_doc = doc_names[0] if doc_names else None
             img, md, raw, g_json = _render_page_view(collected, first_doc, 0, render_dpi)
+            errors = [f"- `{name}`: {res.error}" for name, res in collected.items() if res.error]
             summary = (
                 f"**Done in {stats.wall_seconds:.2f}s** ({stats.pages_per_second:.2f} pages/s) — "
                 f"OCR: {stats.files_ocr}, Native: {stats.files_native_text}, Failed: {stats.files_failed}"
             )
+            if errors:
+                summary += "\n\n**Errors:**\n" + "\n".join(errors[:5])
             return (
                 collected,
                 gr.update(choices=doc_names, value=first_doc),
