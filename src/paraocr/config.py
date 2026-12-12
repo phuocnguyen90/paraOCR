@@ -84,6 +84,7 @@ class InferenceConfig:
     max_tokens: int = 4096
     temperature: float = 0.2
     top_p: float = 0.9
+    repetition_penalty: float = 1.05
     timeout_seconds: float = 120.0
     max_retries: int = 3
     retry_backoff_seconds: float = 1.0

@@ -42,13 +42,16 @@ def build_chat_payload(
         content.append({"type": "text", "text": "grounding"})
     # Plain mode intentionally omits text (or sends empty prompt) for LightOnOCR-3
 
-    return {
+    payload: dict[str, Any] = {
         "model": cfg.model,
         "messages": [{"role": "user", "content": content}],
         "max_tokens": cfg.max_tokens,
         "temperature": cfg.temperature,
         "top_p": cfg.top_p,
     }
+    if cfg.repetition_penalty and cfg.repetition_penalty != 1.0:
+        payload["repetition_penalty"] = cfg.repetition_penalty
+    return payload
 
 
 class AsyncVLMClient:
@@ -152,6 +155,9 @@ class AsyncVLMClient:
 
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
                 last_error = exc
+                # Do not retry ReadTimeout (the server is already slow/looping; retrying multiplies wait 3x)
+                if isinstance(exc, httpx.ReadTimeout):
+                    break
                 is_retryable = not isinstance(exc, httpx.HTTPStatusError) or (
                     exc.response.status_code in _RETRYABLE_STATUS_CODES
                 )

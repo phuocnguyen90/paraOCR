@@ -98,6 +98,13 @@ def build_webui(
                     )
                     concurrency = gr.Slider(label="Concurrency", minimum=1, maximum=64, value=8, step=1)
                     dpi = gr.Slider(label="Render DPI", minimum=100, maximum=300, value=200, step=25)
+                with gr.Row():
+                    max_tokens = gr.Slider(
+                        label="Max Tokens / Page", minimum=256, maximum=4096, value=2048, step=256
+                    )
+                    rep_penalty = gr.Slider(
+                        label="Repetition Penalty", minimum=1.0, maximum=1.3, value=1.1, step=0.05
+                    )
                 run_btn = gr.Button("Run OCR", variant="primary")
                 status_md = gr.Markdown("")
                 jsonl_out = gr.File(label="Download Results (.jsonl)")
@@ -143,9 +150,9 @@ def build_webui(
             g_json = json.dumps([b.to_dict() for b in page.grounding], indent=2, ensure_ascii=False)
             return img, page.text, page.text, g_json
 
-        async def _run_batch(files, url, key, model, mode, conc, render_dpi):
+        async def _run_batch(files, url, key, model, mode, conc, render_dpi, max_tok, rep_pen):
             if not files:
-                return (
+                yield (
                     {},
                     gr.update(choices=[], value=None),
                     0,
@@ -156,12 +163,13 @@ def build_webui(
                     "Upload at least one file.",
                     None,
                 )
+                return
 
             session_dir = Path(tempfile.mkdtemp(prefix="paraocr_v3_"))
             input_dir = session_dir / "inputs"
             extracted = _extract_uploads(files, input_dir)
             if not extracted:
-                return (
+                yield (
                     {},
                     gr.update(choices=[], value=None),
                     0,
@@ -172,6 +180,19 @@ def build_webui(
                     "No supported files found.",
                     None,
                 )
+                return
+
+            yield (
+                {},
+                gr.update(choices=[], value=None),
+                0,
+                None,
+                "",
+                "",
+                "[]",
+                f"Checking VLM server at `{url.strip()}` for {len(extracted)} file(s)...",
+                None,
+            )
 
             out_jsonl = session_dir / "results.jsonl"
             collected: dict[str, OCRResult] = {}
@@ -182,10 +203,12 @@ def build_webui(
                 model=model.strip(),
                 mode=mode,
                 concurrency=int(conc),
+                max_tokens=int(max_tok),
+                repetition_penalty=float(rep_pen),
             )
             async with AsyncVLMClient(inf_cfg) as check_client:
                 if not await check_client.health_check():
-                    return (
+                    yield (
                         {},
                         gr.update(choices=[], value=None),
                         0,
@@ -197,6 +220,20 @@ def build_webui(
                         "Make sure `paraocr serve` or `llama-server` is running.",
                         None,
                     )
+                    return
+
+            yield (
+                {},
+                gr.update(choices=[], value=None),
+                0,
+                None,
+                "",
+                "",
+                "[]",
+                f"Server healthy — running `{inf_cfg.model}` (`mode={mode}`, `max_tokens={int(max_tok)}`, "
+                f"`rep_penalty={float(rep_pen):.2f}`) on {len(extracted)} file(s)...",
+                None,
+            )
 
             cfg = OCRConfig(
                 input_dir=input_dir,
@@ -224,7 +261,7 @@ def build_webui(
             )
             if errors:
                 summary += "\n\n**Errors:**\n" + "\n".join(errors[:5])
-            return (
+            yield (
                 collected,
                 gr.update(choices=doc_names, value=first_doc),
                 0,
@@ -238,7 +275,17 @@ def build_webui(
 
         run_btn.click(
             fn=_run_batch,
-            inputs=[files_in, base_url, api_key, model_dd, mode_radio, concurrency, dpi],
+            inputs=[
+                files_in,
+                base_url,
+                api_key,
+                model_dd,
+                mode_radio,
+                concurrency,
+                dpi,
+                max_tokens,
+                rep_penalty,
+            ],
             outputs=[
                 results_state,
                 doc_select,
