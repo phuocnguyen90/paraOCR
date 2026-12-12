@@ -277,9 +277,12 @@ class OCRPipeline:
             async with AsyncExitStack() as stack:
                 if self.config.vllm.managed and client is None:
                     vllm_log = self.config.output_path.with_suffix(".vllm.log")
-                    await stack.enter_async_context(
+                    managed_srv = await stack.enter_async_context(
                         ManagedVLLMServer(model, self.config.vllm, log_path=vllm_log)
                     )
+                    if managed_srv.effective_model != self.config.inference.model:
+                        self.config.inference.model = managed_srv.effective_model
+                        model = managed_srv.effective_model
 
                 active_client = client
                 if active_client is None:

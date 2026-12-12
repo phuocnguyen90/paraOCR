@@ -70,12 +70,18 @@ def test_parse_grounding_and_overlay():
 
 def test_vllm_command_consumer_gpu_and_multi_gpu():
     single = VLLMServerConfig(gpu_memory_utilization=0.88, max_model_len=4096, max_num_seqs=24)
-    cmd = build_vllm_command("lightonai/LightOnOCR-3-0.8B", single)
+    cmd = build_vllm_command("lightonai/LightOnOCR-3-0.8B", single, compute_cap=(8, 6))
     assert cmd[:3] == ["vllm", "serve", "lightonai/LightOnOCR-3-0.8B"]
     assert "--no-enable-prefix-caching" in cmd
     assert "--mm-processor-cache-gb" in cmd
     assert "--limit-mm-per-prompt" in cmd
     assert "--mm-encoder-tp-mode" not in cmd
+
+    # Pre-Ampere Turing GPU (e.g., Colab T4 sm_75) auto-selects FP16 + LightOnOCR-3-1B
+    cmd_t4 = build_vllm_command("lightonai/LightOnOCR-3-0.8B", single, compute_cap=(7, 5))
+    assert cmd_t4[:3] == ["vllm", "serve", "lightonai/LightOnOCR-3-1B"]
+    assert cmd_t4[cmd_t4.index("--dtype") + 1] == "half"
+    assert "--mm-processor-kwargs" not in cmd_t4
 
     multi = VLLMServerConfig(
         tensor_parallel_size=2,
@@ -83,7 +89,7 @@ def test_vllm_command_consumer_gpu_and_multi_gpu():
         quantization="fp8",
         enforce_eager=True,
     )
-    cmd_multi = build_vllm_command("lightonai/LightOnOCR-3-4B", multi)
+    cmd_multi = build_vllm_command("lightonai/LightOnOCR-3-4B", multi, compute_cap=(8, 9))
     assert "--no-enable-prefix-caching" not in cmd_multi
     assert "--tensor-parallel-size" in cmd_multi
     assert "--mm-encoder-tp-mode" in cmd_multi

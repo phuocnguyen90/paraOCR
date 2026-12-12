@@ -21,19 +21,82 @@ from .exceptions import EngineStartupError
 logger = logging.getLogger("paraocr")
 
 
-def build_vllm_command(model: str, cfg: VLLMServerConfig) -> list[str]:
+def detect_gpu_compute_cap() -> tuple[int, int] | None:
+    """Return (major, minor) CUDA compute capability of GPU 0 via nvidia-smi, or None."""
+    if shutil.which("nvidia-smi") is None:
+        return None
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        first = out.strip().splitlines()[0].strip()
+        major_s, minor_s = first.split(".", 1)
+        return (int(major_s), int(minor_s))
+    except Exception:
+        return None
+
+
+def resolve_vllm_model_and_dtype(
+    model: str,
+    dtype: str = "auto",
+    *,
+    compute_cap: tuple[int, int] | None = None,
+) -> tuple[str, str]:
+    """
+    Adapt model and dtype automatically for pre-Ampere GPUs (e.g., Colab Tesla T4 sm_75):
+      - Turing (sm_75) lacks native bfloat16 -> force --dtype half when dtype == 'auto'.
+      - LightOnOCR-3-0.8B uses Qwen3.5 GDN linear-attention Triton kernels that can stall
+        ptxas on sm_75 under CUDA 13 -> automatically select LightOnOCR-3-1B (standard
+        Transformer) unless the user chose another model.
+    """
+    cap = compute_cap if compute_cap is not None else detect_gpu_compute_cap()
+    resolved_model = model
+    resolved_dtype = dtype
+
+    if cap is not None and cap < (8, 0):
+        if resolved_dtype == "auto":
+            resolved_dtype = "half"
+            logger.info(
+                "Detected pre-Ampere GPU (sm_%d%d, e.g. T4): switching vLLM --dtype auto -> half (FP16)",
+                cap[0],
+                cap[1],
+            )
+        if resolved_model == "lightonai/LightOnOCR-3-0.8B":
+            resolved_model = "lightonai/LightOnOCR-3-1B"
+            logger.info(
+                "Detected pre-Ampere GPU (sm_%d%d): selecting LightOnOCR-3-1B "
+                "(standard Transformer, avoids Qwen3.5 GDN kernel stalls on Turing T4)",
+                cap[0],
+                cap[1],
+            )
+
+    return resolved_model, resolved_dtype
+
+
+def build_vllm_command(
+    model: str,
+    cfg: VLLMServerConfig,
+    *,
+    compute_cap: tuple[int, int] | None = None,
+) -> list[str]:
     """
     Build the `vllm serve` argv list optimized for LightOnOCR-3 batch inference
-    on consumer GPUs (12-24 GB VRAM) and multi-GPU rigs.
+    on consumer GPUs (T4 sm_75, RTX 3060/4090/5090 12-24 GB VRAM) and multi-GPU rigs.
     """
-    model_lower = model.lower()
-    is_qwen_or_lighton = any(k in model_lower for k in ("lighton", "qwen"))
-    mm_limits = {"image": 1, "video": 0} if is_qwen_or_lighton else {"image": 1}
+    effective_model, effective_dtype = resolve_vllm_model_and_dtype(model, cfg.dtype, compute_cap=compute_cap)
+    model_lower = effective_model.lower()
+    # Only Qwen3.5-VL LightOnOCR-3-0.8B/4B and Qwen-VL models take video=0 / max_pixels kwargs;
+    # LightOnOCR-3-1B uses the legacy LightOnOCR-2 Pixtral-style processor.
+    is_qwen_vl = ("qwen" in model_lower) or ("lightonocr-3" in model_lower and "-1b" not in model_lower)
+    mm_limits = {"image": 1, "video": 0} if is_qwen_vl else {"image": 1}
 
     cmd = [
         cfg.vllm_executable,
         "serve",
-        model,
+        effective_model,
         "--host",
         cfg.host,
         "--port",
@@ -49,10 +112,10 @@ def build_vllm_command(model: str, cfg: VLLMServerConfig) -> list[str]:
         "--mm-processor-cache-gb",
         str(cfg.mm_processor_cache_gb),
         "--dtype",
-        cfg.dtype,
+        effective_dtype,
     ]
 
-    if is_qwen_or_lighton:
+    if is_qwen_vl:
         cmd.extend(["--mm-processor-kwargs", json.dumps({"max_pixels": 1540 * 1540})])
 
     if cfg.trust_remote_code:
@@ -84,6 +147,7 @@ class ManagedVLLMServer:
         self.model = model
         self.config = config
         self.log_path = log_path
+        self.effective_model, self.effective_dtype = resolve_vllm_model_and_dtype(model, config.dtype)
         self._proc: subprocess.Popen[bytes] | None = None
         self._log_file: Any = None
 
