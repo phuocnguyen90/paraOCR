@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import tempfile
 import zipfile
@@ -20,6 +21,50 @@ from .pipeline import OCRPipeline
 from .renderer import render_page_to_bytes
 from .utils import SUPPORTED_EXTENSIONS, safe_filename
 from .vlm_client import AsyncVLMClient
+
+_PIPE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
+_SEP_ROW_RE = re.compile(r"^\s*\|[\s:\-|]+\|\s*$")
+
+
+def _normalize_markdown_for_preview(md: str) -> str:
+    """
+    Make VLM-emitted Markdown render cleanly in Gradio without altering Raw Markdown:
+      1) Unwrap bare <table>...</table> wrappers when they enclose GFM pipe tables (not <tr>/<td>).
+      2) Pad GFM table header & separator rows to the max column count across body rows so
+         trailing numeric columns are never silently truncated by GFM renderers.
+    """
+    if not md:
+        return ""
+    text = md
+    if "<table>" in text.lower() and "<tr" not in text.lower():
+        text = re.sub(r"</?table\s*>", "", text, flags=re.IGNORECASE)
+
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if i + 1 < len(lines) and _PIPE_ROW_RE.match(lines[i]) and _SEP_ROW_RE.match(lines[i + 1]):
+            block: list[str] = [lines[i], lines[i + 1]]
+            i += 2
+            while i < len(lines) and _PIPE_ROW_RE.match(lines[i]):
+                block.append(lines[i])
+                i += 1
+
+            split_rows = [[c.strip() for c in row.strip().strip("|").split("|")] for row in block]
+            max_cols = max(len(r) for r in split_rows)
+
+            header = split_rows[0] + [""] * (max_cols - len(split_rows[0]))
+            sep = ["---"] * max_cols
+            out.append("| " + " | ".join(header) + " |")
+            out.append("| " + " | ".join(sep) + " |")
+            for row in split_rows[2:]:
+                padded = row + [""] * (max_cols - len(row))
+                out.append("| " + " | ".join(padded) + " |")
+        else:
+            out.append(lines[i])
+            i += 1
+
+    return "\n".join(out)
 
 
 def _extract_uploads(uploaded_files: Any, dest_dir: Path) -> list[Path]:
@@ -153,7 +198,7 @@ def build_webui(
                 img = None
 
             g_json = json.dumps([b.to_dict() for b in page.grounding], indent=2, ensure_ascii=False)
-            return img, page.text, page.text, g_json
+            return img, _normalize_markdown_for_preview(page.text), page.text, g_json
 
         async def _run_batch(files, url, key, model, prompt_txt, mode, conc, render_dpi, max_tok, rep_pen):
             if not files:
