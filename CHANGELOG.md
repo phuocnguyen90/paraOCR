@@ -4,6 +4,15 @@ All notable changes to `paraOCR` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-12-12
+
+### Added
+- **Hardware-aware GPU auto-tuning (`paraocr.vllm_launcher`)**: Detects CUDA compute capability via `nvidia-smi`; on Turing GPUs (e.g. Google Colab Free T4 `sm_75`, RTX 20xx), automatically sets `--dtype half` (FP16) and selects `LightOnOCR-3-1B` (standard Transformer, avoiding Qwen3.5 `GDN_ATTN` Triton `ptxas` stalls on `sm_75`).
+- **Modernized Colab Notebook (`paraOCR_WebUI.ipynb`)**: Replaced the legacy v2.2 EasyOCR notebook with a 3-cell v3 quickstart supporting Colab T4 / L4 / A100 and Gradio Web UI `--share`.
+- **`llama-server` Qwen3.5 fallback**: Automatically falls back from `message.content` to `message.reasoning_content` in `AsyncVLMClient`, plus added `llama.cpp` GGUF CPU continuous-batching (`-np 4`) benchmarks to `tests/benchmark.md`.
+
+---
+
 ## [3.0.0] - 2026-12-11
 
 ### Overview

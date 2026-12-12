@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "paraOCR"
-version = "3.0.0"
+version = "3.0.1"
 description = "High-throughput async batch OCR pipeline powered by LightOnOCR-3 and vLLM / OpenAI-compatible VLM servers."
 readme = "README.md"
 requires-python = ">=3.11"
