@@ -81,6 +81,7 @@ def test_vllm_command_consumer_gpu_and_multi_gpu():
     cmd_t4 = build_vllm_command("lightonai/LightOnOCR-3-0.8B", single, compute_cap=(7, 5))
     assert cmd_t4[:3] == ["vllm", "serve", "lightonai/LightOnOCR-3-1B"]
     assert cmd_t4[cmd_t4.index("--dtype") + 1] == "half"
+    assert "--served-model-name" in cmd_t4
     assert "--mm-processor-kwargs" not in cmd_t4
 
     multi = VLLMServerConfig(

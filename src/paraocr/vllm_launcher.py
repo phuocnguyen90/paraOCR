@@ -115,6 +115,9 @@ def build_vllm_command(
         effective_dtype,
     ]
 
+    if effective_model != model:
+        cmd.extend(["--served-model-name", model])
+
     if is_qwen_vl:
         cmd.extend(["--mm-processor-kwargs", json.dumps({"max_pixels": 1540 * 1540})])
 
