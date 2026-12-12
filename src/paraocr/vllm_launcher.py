@@ -58,9 +58,10 @@ def resolve_vllm_model_and_dtype(
 
     if cap is not None and cap < (8, 0):
         if resolved_dtype == "auto":
-            resolved_dtype = "half"
+            resolved_dtype = "float32"
             logger.info(
-                "Detected pre-Ampere GPU (sm_%d%d, e.g. T4): switching vLLM --dtype auto -> half (FP16)",
+                "Detected pre-Ampere GPU (sm_%d%d, e.g. T4): switching vLLM --dtype auto -> float32 "
+                "(prevents FP16 activation overflow on BF16-trained OCR models; ~4 GiB for 1B model)",
                 cap[0],
                 cap[1],
             )

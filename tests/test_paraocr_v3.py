@@ -77,10 +77,10 @@ def test_vllm_command_consumer_gpu_and_multi_gpu():
     assert "--limit-mm-per-prompt" in cmd
     assert "--mm-encoder-tp-mode" not in cmd
 
-    # Pre-Ampere Turing GPU (e.g., Colab T4 sm_75) auto-selects FP16 + LightOnOCR-3-1B
+    # Pre-Ampere Turing GPU (e.g., Colab T4 sm_75) auto-selects float32 + LightOnOCR-3-1B
     cmd_t4 = build_vllm_command("lightonai/LightOnOCR-3-0.8B", single, compute_cap=(7, 5))
     assert cmd_t4[:3] == ["vllm", "serve", "lightonai/LightOnOCR-3-1B"]
-    assert cmd_t4[cmd_t4.index("--dtype") + 1] == "half"
+    assert cmd_t4[cmd_t4.index("--dtype") + 1] == "float32"
     assert "--served-model-name" in cmd_t4
     assert "--mm-processor-kwargs" not in cmd_t4
 
