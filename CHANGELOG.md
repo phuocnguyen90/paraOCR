@@ -4,6 +4,24 @@ All notable changes to `paraOCR` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-13
+
+### Added
+- **2026 Document Workbench Web UI (`paraocr.webui`)**:
+  - Redesigned Gradio 5+/6+ interface with restrained slate/cobalt palette (`Inter` + `JetBrains Mono`, tabular numerals for financial columns, light/dark OS support, zero legacy orange defaults).
+  - Compact top application bar with live `/v1/models` engine health indicator and automatic model discovery on page load.
+  - Collapsible **Engine & Advanced Settings** accordion keeping the primary workflow (`Upload → Run OCR → Export`) clean and uncluttered.
+  - **`Prev` / `Page N / M` / `Next`** toolbar with 50/50 side-by-side Source Page + tabbed Inspector (`Preview`, `Raw`, `Tables (CSV)`, `Grounding`, `Telemetry`).
+- **Smart MD/HTML Renderer & XSS Sanitizer**:
+  - Auto-detects `html`, `markdown`, and `mixed` OCR output; renders HTML `<table>` (including truncated/unclosed tables and inline Markdown inside `<td>`), ragged GFM pipe tables, and `![image](...)` placeholders cleanly.
+- **User-Facing Exports (`paraocr.exports`)**:
+  - One-click **Markdown (`.md` / `.zip`)** and **Excel-ready UTF-8-BOM CSV Tables (`.csv` / `.zip`)** alongside structured `.jsonl`.
+- **Stability-First Docker Compose & Hardware Auto-Detect Launchers**:
+  - Added `Dockerfile`, 3-profile `docker-compose.yml` (`gpu-vllm`, `gpu-llama`, `cpu`), and 1-command auto-detect scripts (`scripts/start.sh` for Linux/macOS/WSL2, `scripts/start.ps1` for Windows PowerShell).
+  - Added `--debug` flag to `paraocr webui` + `Telemetry` tab, and automatic 1-token CUDA JIT warmup + pinned `llama.cpp` `b13171` in `paraOCR_WebUI.ipynb`.
+
+---
+
 ## [3.0.1] - 2026-12-12
 
 ### Added

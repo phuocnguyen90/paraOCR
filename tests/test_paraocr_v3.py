@@ -312,3 +312,61 @@ def test_smart_md_html_renderer_and_sanitization():
     assert "&lt;table" not in out_trunc
     assert "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>" in out_trunc
     assert "[image: image_1.png]" in out_trunc
+
+
+def test_exports_tables_csv_and_markdown_bundle(tmp_path: Path):
+    import zipfile
+
+    from paraocr.exports import (
+        export_markdown_bundle,
+        export_tables_csv,
+        extract_tables_from_text,
+    )
+    from paraocr.models import OCRResult
+
+    # HTML table (with colspan & inline Markdown) + Markdown pipe table
+    sample_text = (
+        "## VCB Report\n\n"
+        "<table><thead><tr><th>STT</th><th>Chi tiêu</th><th>Số tiền</th></tr></thead>"
+        "<tbody><tr><td>1</td><td>*Tiền mặt*</td><td>15.542.769</td></tr></tbody></table>\n\n"
+        "| ColA | ColB |\n|---|---|\n| X | Y |"
+    )
+    tables = extract_tables_from_text(sample_text)
+    assert len(tables) == 2
+    assert tables[0][0] == ["STT", "Chi tiêu", "Số tiền"]
+    assert tables[0][1] == ["1", "Tiền mặt", "15.542.769"]
+    assert tables[1] == [["ColA", "ColB"], ["X", "Y"]]
+
+    res1 = OCRResult(
+        source_path=str(tmp_path / "report.pdf"),
+        total_pages=1,
+        model="lightonai/LightOnOCR-3-0.8B",
+        pages=[PageResult(page_num=0, text=sample_text, method="vlm_ocr")],
+    )
+    res2 = OCRResult(
+        source_path=str(tmp_path / "notes.pdf"),
+        total_pages=1,
+        model="lightonai/LightOnOCR-3-0.8B",
+        pages=[PageResult(page_num=0, text="# Summary\n\nPlain text only.", method="vlm_ocr")],
+    )
+
+    # Single-doc Markdown export -> .md
+    md_single = export_markdown_bundle({"report.pdf": res1}, tmp_path / "exp1")
+    assert md_single is not None and md_single.suffix == ".md"
+
+    # Multi-doc Markdown export -> .zip
+    md_zip = export_markdown_bundle({"report.pdf": res1, "notes.pdf": res2}, tmp_path / "exp2")
+    assert md_zip is not None and md_zip.suffix == ".zip"
+    with zipfile.ZipFile(md_zip) as zf:
+        assert sorted(zf.namelist()) == ["notes.md", "report.md"]
+
+    # Tables CSV export (2 tables -> zip of UTF-8-BOM CSVs)
+    csv_zip, count = export_tables_csv({"report.pdf": res1}, tmp_path / "exp3")
+    assert count == 2
+    assert csv_zip is not None and csv_zip.suffix == ".zip"
+    with zipfile.ZipFile(csv_zip) as zf:
+        names = sorted(zf.namelist())
+        assert len(names) == 2
+        raw_bytes = zf.read(names[0])
+        assert raw_bytes.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM for Excel Vietnamese support
+        assert "Tiền mặt" in raw_bytes.decode("utf-8-sig")
