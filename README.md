@@ -22,6 +22,7 @@ As of late 2026, frontier chat apps like **ChatGPT** and **Google Gemini** are a
 
 1. **Built for Large-Scale Batch Operations:**
    - Process hundreds or thousands of PDFs and scans unattended with continuous batching (**`1.40 pages/s` / `930 tok/s`** on a single RTX 3060 12 GB), flat RAM usage, and **crash-safe SQLite WAL resume** — no copy-pasting from chat windows, no rate limits, and no per-page API bills.
+   - **Even on a free Google Colab T4 session** (typically 2–3 hours depending on availability), batched inference processes **~1,000+ pages in a single free session** — a volume that is simply not feasible to upload and manage manually through a consumer chatbot.
    - Deterministic, repeatable exports straight to **Microsoft Word (`.docx`)**, **multi-sheet Excel (`.xlsx`)**, **Markdown (`.md`)**, and **structured `.jsonl`** with optional `[0..1000]` layout grounding boxes.
 2. **Data Privacy, Zero Training & Compliance:**
    - **Run 100% locally** (air-gapped on your own Windows/Linux machine — GPU or CPU-only) or in an **isolated self-hosted / Google Colab / cloud GPU runtime** where you control the container and open weights.

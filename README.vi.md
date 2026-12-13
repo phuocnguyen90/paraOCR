@@ -22,6 +22,7 @@ Tính đến cuối năm 2026, các ứng dụng chat AI hàng đầu như **Cha
 
 1. **Vận hành quy mô lớn (Large-Scale Batch Operations):**
    - Xử lý tự động hàng trăm đến hàng nghìn trang PDF/ảnh bằng cơ chế continuous batching (**`1.40 trang/giây` / `930 tok/s`** trên RTX 3060 12 GB), RAM ổn định, **tự động lưu trạng thái bằng SQLite WAL** (tắt giữa chừng chạy lại không mất công) — không phải copy-paste thủ công, không giới hạn lượt gửi, không tốn phí API theo từng trang.
+   - **Ngay cả với tài khoản Google Colab T4 miễn phí** (thường cho phép 2–3 giờ/phiên tùy thời điểm), xử lý theo lô đạt khoảng **~1.000+ trang trong một phiên miễn phí** — khối lượng gần như bất khả thi nếu phải tải từng tệp lên chatbot để xử lý thủ công.
    - Xuất trực tiếp thành định dạng làm việc thực tế: **Microsoft Word (`.docx`)**, **Excel nhiều sheet (`.xlsx`)**, **Markdown (`.md`)** và **`.jsonl`** kèm tọa độ bố cục `[0..1000]`.
 2. **Bảo mật dữ liệu, Không dùng để huấn luyện & Tuân thủ (Privacy & Compliance):**
    - **Chạy 100% cục bộ (offline/local)** trên máy Windows/Linux cá nhân (có GPU hoặc chỉ dùng CPU) hoặc chạy trên **môi trường đám mây tách biệt (Google Colab / máy chủ cloud riêng)** nơi bạn tự kiểm soát container và trọng số mô hình mã nguồn mở.
