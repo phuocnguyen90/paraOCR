@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import os
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+import httpx
 import pytest
+import respx
 
+from paraocr.config import InferenceConfig, OCRConfig, RenderConfig
 from paraocr.exports import (
     build_docx_bytes,
     build_xlsx_bytes,
@@ -18,9 +24,13 @@ from paraocr.exports import (
     extract_tables_from_text,
 )
 from paraocr.models import OCRResult, PageResult
+from paraocr.pipeline import OCRPipeline
+from paraocr.renderer import render_page_to_bytes
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PROTONX_MD_DIR = _REPO_ROOT / "datasets" / "protonx_lighton3_0.8b_md"
+_PROTONX_PDF_DIR = _REPO_ROOT / "datasets" / "protonx_12files" / "[PUBLIC] [NO FILES HERE] table-test" / "pdf"
+_PROTONX_JSONL = _REPO_ROOT / "datasets" / "protonx_lighton3_0.8b.jsonl"
 
 _W_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
 _S_NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -215,3 +225,109 @@ def test_local_protonx_dataset_docx_and_xlsx_exports(tmp_path: Path):
     assert "Tiền mặt, vàng bạc, đá quý" in flat_vcb
     assert "15.542.769" in flat_vcb
     assert "1.648.549.996" in flat_vcb
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not _PROTONX_PDF_DIR.exists() or not any(_PROTONX_PDF_DIR.glob("*.pdf")),
+    reason="Real ProtonX PDFs not present in datasets/protonx_12files",
+)
+async def test_real_protonx_pdfs_pipeline_to_docx_and_xlsx(tmp_path: Path):
+    """
+    Full end-to-end test starting from the 12 real PDFs in datasets/protonx_12files:
+      Real PDF discovery -> PyMuPDF rendering -> OCRPipeline -> .docx & .xlsx exports.
+
+    - Default: replays recorded LightOnOCR-3-0.8B responses keyed by rendered JPEG hash
+      (fast, deterministic, requires no GPU).
+    - Live mode: set PARAOCR_LIVE_BASE_URL=http://127.0.0.1:8000/v1 to hit a live server.
+    """
+    live_url = os.environ.get("PARAOCR_LIVE_BASE_URL", "").strip()
+    if not live_url and not _PROTONX_JSONL.exists():
+        pytest.skip("Neither PARAOCR_LIVE_BASE_URL nor recorded protonx_lighton3_0.8b.jsonl available")
+
+    dump_dir_env = os.environ.get("PARAOCR_DUMP_EXPORTS_DIR")
+    out_dir = Path(dump_dir_env) if dump_dir_env else tmp_path / "protonx_pdf_e2e"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    collected: dict[str, OCRResult] = {}
+    cfg = OCRConfig(
+        input_dir=_PROTONX_PDF_DIR,
+        output_path=tmp_path / "e2e_results.jsonl",
+        state_db_path=tmp_path / "e2e_state.db",
+        export_markdown=False,
+        render=RenderConfig(dpi=200, cpu_workers=2, enable_native_text_fastpath=False),
+        inference=InferenceConfig(
+            base_url=live_url or "http://mock-protonx.local/v1",
+            model="lightonai/LightOnOCR-3-0.8B",
+            mode="plain",
+            concurrency=4,
+        ),
+    )
+
+    if live_url:
+        stats = await OCRPipeline(
+            cfg,
+            show_progress=False,
+            on_file_complete=lambda r: collected.__setitem__(Path(r.source_path).name, r),
+        ).run_async()
+    else:
+        # Build deterministic image-hash -> recorded LightOnOCR-3-0.8B response map from real PDFs
+        recorded_by_name: dict[str, str] = {}
+        for line in _PROTONX_JSONL.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            fname = Path(rec["source_path"]).name
+            pages = rec.get("pages") or []
+            recorded_by_name[fname] = pages[0]["text"] if pages else rec.get("markdown", "")
+
+        hash_to_text: dict[str, str] = {}
+        for pdf in sorted(_PROTONX_PDF_DIR.glob("*.pdf")):
+            rendered = render_page_to_bytes(str(pdf), 0, 1, dpi=200)
+            digest = hashlib.sha256(rendered.image_bytes).hexdigest()
+            hash_to_text[digest] = recorded_by_name[pdf.name]
+
+        def _replay_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            data_url = body["messages"][0]["content"][0]["image_url"]["url"]
+            raw_img = base64.b64decode(data_url.split(",", 1)[1])
+            digest = hashlib.sha256(raw_img).hexdigest()
+            text = hash_to_text[digest]
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": text}}],
+                    "usage": {"prompt_tokens": 1024, "completion_tokens": max(1, len(text) // 4)},
+                },
+            )
+
+        with respx.mock(assert_all_called=True) as mock_router:
+            mock_router.post("http://mock-protonx.local/v1/chat/completions").mock(
+                side_effect=_replay_handler
+            )
+            stats = await OCRPipeline(
+                cfg,
+                show_progress=False,
+                on_file_complete=lambda r: collected.__setitem__(Path(r.source_path).name, r),
+            ).run_async()
+
+    assert stats.files_discovered == 12
+    assert stats.files_ocr == 12
+    assert stats.files_failed == 0
+    assert len(collected) == 12
+
+    # Export & validate batch DOCX ZIP from pipeline outputs
+    docx_zip = export_docx_bundle(collected, out_dir)
+    assert docx_zip is not None and docx_zip.suffix == ".zip"
+    with zipfile.ZipFile(docx_zip, "r") as zf:
+        assert len(zf.namelist()) == 12
+        for member in zf.namelist():
+            _assert_valid_docx(zf.read(member))
+
+    # Export & validate multi-sheet XLSX workbook from pipeline outputs
+    xlsx_path, table_count = export_tables_xlsx(collected, out_dir)
+    assert table_count >= 8
+    assert xlsx_path is not None and xlsx_path.suffix == ".xlsx"
+    sheet_names, parsed_sheets = _assert_valid_xlsx(xlsx_path.read_bytes())
+    assert len(sheet_names) == table_count
+    assert len(parsed_sheets) == table_count
