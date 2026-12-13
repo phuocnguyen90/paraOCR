@@ -196,6 +196,11 @@ class AsyncVLMClient:
                 last_error = exc
                 break
 
+        err_detail = (
+            f"{type(last_error).__name__}: {last_error}"
+            if last_error is not None
+            else "unknown error"
+        )
         raise InferenceError(
-            f"VLM OCR failed on {page.source_path} page {page.page_num}: {last_error}"
+            f"VLM OCR failed on {page.source_path} page {page.page_num}: {err_detail}"
         ) from last_error
