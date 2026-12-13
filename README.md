@@ -31,7 +31,38 @@ Evaluated on a **25-page stratified Vietnamese slice** of [`GreenNode/VieDocOCR-
 
 ---
 
-## Installation (Clone & Replicate)
+## Zero-Setup Launch (Recommended for Stability)
+
+### Option A: Docker Compose (Windows & Linux — Pinned Dependencies)
+Avoid CUDA toolkit, Python, and PyTorch version conflicts entirely. Run the hardware auto-detector (picks `gpu-vllm`, `gpu-llama`, or `cpu` automatically):
+
+```bash
+git clone https://github.com/phuocnguyen90/paraOCR.git
+cd paraOCR
+
+# Linux / macOS / WSL2
+./scripts/start.sh
+
+# Windows (PowerShell + Docker Desktop)
+.\scripts\start.ps1
+```
+
+Or pick a profile explicitly:
+```bash
+docker compose --profile gpu-vllm up --build   # NVIDIA Ampere+ (RTX 30xx/40xx/50xx, L4, A100; >=8 GB VRAM)
+docker compose --profile gpu-llama up --build  # Any NVIDIA GPU (incl. Turing T4 / RTX 20xx / GTX 16xx; >=4 GB VRAM)
+docker compose --profile cpu up --build        # CPU-only laptop (Q4_K_M, ~1.3 GiB RAM)
+```
+Then open **http://localhost:7860** (Gradio Web UI with smart MD/HTML preview, grounding overlays, and Debug telemetry).
+
+### Option B: Google Colab (Free Tier T4 / L4 / A100)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)
+
+Select **Runtime → Change runtime type → T4 GPU**, then **Runtime → Run all**. The notebook automatically uses pinned CUDA `llama-server` (`b13171`, `Q4_K_M` or `Q8_0`, `-np 8`) on T4 and `vLLM` on L4/A100.
+
+---
+
+## Native Installation (Clone & Replicate)
 
 Requires **Python 3.11+**. Recommended with [`uv`](https://docs.astral.sh/uv/) (standard `pip` also works):
 

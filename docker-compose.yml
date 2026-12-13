@@ -1,0 +1,215 @@
+# paraOCR v3 — Stability-First Docker Compose Stack (Windows & Linux)
+#
+# Pick ONE profile (or run ./scripts/start.sh / .\scripts\start.ps1 for automatic GPU detection):
+#   1) Ampere+ NVIDIA GPU (RTX 30xx/40xx/50xx, L4, A100 — sm_80+, >=8 GB VRAM):
+#        docker compose --profile gpu-vllm up --build
+#   2) Any NVIDIA GPU (including Turing T4 / RTX 20xx / GTX 16xx — sm_75+, >=4 GB VRAM):
+#        docker compose --profile gpu-llama up --build
+#   3) CPU-Only (any Windows / Linux / macOS laptop, ~1.3 GiB RAM):
+#        docker compose --profile cpu up --build
+#
+# Web UI: http://localhost:7860
+
+services:
+  # ---------------------------------------------------------------------------
+  # One-shot idempotent GGUF model downloader (used by gpu-llama & cpu profiles)
+  # ---------------------------------------------------------------------------
+  model-init:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["gpu-llama", "cpu"]
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import os
+        from pathlib import Path
+        from huggingface_hub import hf_hub_download
+
+        quant = os.environ.get("LLAMA_QUANT", "Q4_K_M")
+        model_dir = Path("/models")
+        model_dir.mkdir(parents=True, exist_ok=True)
+        files = [
+            f"LightOnOCR-3-0.8B.{quant}.gguf",
+            "LightOnOCR-3-0.8B.mmproj-q8_0.gguf",
+        ]
+        for fn in files:
+            target = model_dir / fn
+            if target.exists() and target.stat().st_size > 1_000_000:
+                print(f"[model-init] Cached: {fn}")
+            else:
+                print(f"[model-init] Downloading {fn}...")
+                hf_hub_download(
+                    "prithivMLmods/LightOnOCR-3-0.8B-GGUF",
+                    fn,
+                    local_dir=str(model_dir),
+                    token=False,
+                )
+        print("[model-init] Ready.")
+    environment:
+      LLAMA_QUANT: ${LLAMA_QUANT:-Q4_K_M}
+    volumes:
+      - paraocr_models:/models
+
+  # ---------------------------------------------------------------------------
+  # Profile 1: vLLM (NVIDIA Ampere+ sm_80+, peak 1.40 pages/s on RTX 3060)
+  # ---------------------------------------------------------------------------
+  vllm:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai:v0.35.0}
+    profiles: ["gpu-vllm"]
+    ipc: host
+    environment:
+      VLLM_USE_FLASHINFER_SAMPLER: "0"
+      HF_TOKEN: ${HF_TOKEN:-}
+    command:
+      - ${VLLM_MODEL:-lightonai/LightOnOCR-3-0.8B}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --gpu-memory-utilization
+      - ${VLLM_GPU_MEM:-0.75}
+      - --max-model-len
+      - ${VLLM_MAX_MODEL_LEN:-4096}
+      - --max-num-seqs
+      - ${VLLM_MAX_NUM_SEQS:-24}
+      - --limit-mm-per-prompt
+      - '{"image": 1, "video": 0}'
+      - --mm-processor-kwargs
+      - '{"max_pixels": 2371600}'
+      - --mm-processor-cache-gb
+      - "0.0"
+      - --no-enable-prefix-caching
+    ports:
+      - "${OCR_ENGINE_PORT:-8000}:8000"
+    volumes:
+      - paraocr_hf_cache:/root/.cache/huggingface
+    networks:
+      paraocr-net:
+        aliases:
+          - ocr-engine
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ---------------------------------------------------------------------------
+  # Profile 2: llama.cpp CUDA (Any NVIDIA GPU sm_75+, fast boot & low VRAM)
+  # ---------------------------------------------------------------------------
+  llama-gpu:
+    image: ${LLAMA_CUDA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}
+    profiles: ["gpu-llama"]
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
+    command:
+      - -m
+      - /models/LightOnOCR-3-0.8B.${LLAMA_QUANT:-Q4_K_M}.gguf
+      - --mmproj
+      - /models/LightOnOCR-3-0.8B.mmproj-q8_0.gguf
+      - --alias
+      - lightonai/LightOnOCR-3-0.8B
+      - --reasoning-format
+      - none
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - -ngl
+      - "99"
+      - -c
+      - "32768"
+      - -np
+      - ${LLAMA_SLOTS:-8}
+      - -fa
+      - "on"
+    ports:
+      - "${OCR_ENGINE_PORT:-8000}:8000"
+    volumes:
+      - paraocr_models:/models:ro
+    networks:
+      paraocr-net:
+        aliases:
+          - ocr-engine
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # ---------------------------------------------------------------------------
+  # Profile 3: llama.cpp CPU (No GPU required, ~1.3 GiB RAM, 4-slot batching)
+  # ---------------------------------------------------------------------------
+  llama-cpu:
+    image: ${LLAMA_CPU_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    profiles: ["cpu"]
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
+    command:
+      - -m
+      - /models/LightOnOCR-3-0.8B.${LLAMA_QUANT:-Q4_K_M}.gguf
+      - --mmproj
+      - /models/LightOnOCR-3-0.8B.mmproj-q8_0.gguf
+      - --alias
+      - lightonai/LightOnOCR-3-0.8B
+      - --reasoning-format
+      - none
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - -c
+      - "16384"
+      - -np
+      - ${LLAMA_CPU_SLOTS:-4}
+      - -fa
+      - "on"
+    ports:
+      - "${OCR_ENGINE_PORT:-8000}:8000"
+    volumes:
+      - paraocr_models:/models:ro
+    networks:
+      paraocr-net:
+        aliases:
+          - ocr-engine
+
+  # ---------------------------------------------------------------------------
+  # paraOCR v3 Web UI (shared across all 3 profiles via http://ocr-engine:8000/v1)
+  # ---------------------------------------------------------------------------
+  webui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["gpu-vllm", "gpu-llama", "cpu"]
+    environment:
+      PARAOCR_BASE_URL: http://ocr-engine:8000/v1
+    command:
+      - webui
+      - --server-name
+      - 0.0.0.0
+      - --server-port
+      - "7860"
+      - --base-url
+      - http://ocr-engine:8000/v1
+      - --model
+      - ${VLLM_MODEL:-lightonai/LightOnOCR-3-0.8B}
+    ports:
+      - "${WEBUI_PORT:-7860}:7860"
+    volumes:
+      - ./data:/data
+    networks:
+      - paraocr-net
+
+networks:
+  paraocr-net:
+    driver: bridge
+
+volumes:
+  paraocr_models:
+  paraocr_hf_cache:
