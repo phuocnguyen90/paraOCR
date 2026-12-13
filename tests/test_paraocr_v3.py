@@ -370,3 +370,23 @@ def test_exports_tables_csv_and_markdown_bundle(tmp_path: Path):
         raw_bytes = zf.read(names[0])
         assert raw_bytes.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM for Excel Vietnamese support
         assert "Tiền mặt" in raw_bytes.decode("utf-8-sig")
+
+    # Word .docx export (single + batch ZIP) with valid OOXML XML
+    import xml.etree.ElementTree as ET
+
+    from paraocr.exports import export_docx_bundle
+
+    docx_single = export_docx_bundle({"report.pdf": res1}, tmp_path / "exp4")
+    assert docx_single is not None and docx_single.suffix == ".docx"
+    with zipfile.ZipFile(docx_single) as zf:
+        assert "word/document.xml" in zf.namelist()
+        assert "word/styles.xml" in zf.namelist()
+        doc_xml = zf.read("word/document.xml").decode("utf-8")
+        ET.fromstring(doc_xml)  # must be well-formed XML
+        assert "Tiền mặt" in doc_xml
+        assert "<w:tbl>" in doc_xml
+
+    docx_zip = export_docx_bundle({"report.pdf": res1, "notes.pdf": res2}, tmp_path / "exp5")
+    assert docx_zip is not None and docx_zip.suffix == ".zip"
+    with zipfile.ZipFile(docx_zip) as zf:
+        assert sorted(zf.namelist()) == ["notes.docx", "report.docx"]

@@ -19,6 +19,7 @@ from PIL import Image
 
 from .config import DEFAULT_MODEL, MODEL_PRESETS, InferenceConfig, OCRConfig, RenderConfig
 from .exports import (
+    export_docx_bundle,
     export_markdown_bundle,
     export_tables_csv,
     extract_tables_from_text,
@@ -779,6 +780,7 @@ def build_webui(
                 )
 
                 with gr.Accordion("Exports", open=True):
+                    docx_export = gr.File(label="Word Document (.docx / .zip)", interactive=False)
                     md_export = gr.File(label="Markdown (.md / .zip)", interactive=False)
                     csv_export = gr.File(label="Tables for Excel (.csv / .zip)", interactive=False)
                     jsonl_export = gr.File(label="Structured Archive (.jsonl)", interactive=False)
@@ -1065,6 +1067,7 @@ def build_webui(
                     None,
                     None,
                     None,
+                    None,
                 )
                 return
 
@@ -1088,6 +1091,7 @@ def build_webui(
                     None,
                     None,
                     None,
+                    None,
                 )
                 return
 
@@ -1104,6 +1108,7 @@ def build_webui(
                 "[]",
                 "{}",
                 _banner(f"Checking engine at <code>{html.escape(url.strip())}</code>..."),
+                None,
                 None,
                 None,
                 None,
@@ -1157,6 +1162,7 @@ def build_webui(
                         None,
                         None,
                         None,
+                        None,
                     )
                     return
 
@@ -1181,6 +1187,7 @@ def build_webui(
                     f"<code>{html.escape(inf_cfg.model)}</code> "
                     f"(<code>mode={mode}</code>, <code>max_tokens={int(max_tok)}</code>)..."
                 ),
+                None,
                 None,
                 None,
                 None,
@@ -1218,6 +1225,7 @@ def build_webui(
                     para_logger.setLevel(prev_level)
 
             exports_dir = session_dir / "exports"
+            docx_bundle_path = export_docx_bundle(collected, exports_dir)
             md_bundle_path = export_markdown_bundle(collected, exports_dir)
             csv_bundle_path, table_count = export_tables_csv(collected, exports_dir)
 
@@ -1234,6 +1242,7 @@ def build_webui(
                 },
                 "batch_stats": stats.to_dict(),
                 "exports": {
+                    "docx_bundle": str(docx_bundle_path.name) if docx_bundle_path else None,
                     "markdown_bundle": str(md_bundle_path.name) if md_bundle_path else None,
                     "tables_csv_bundle": str(csv_bundle_path.name) if csv_bundle_path else None,
                     "tables_extracted": table_count,
@@ -1279,6 +1288,7 @@ def build_webui(
                 g_json,
                 dbg_str,
                 _banner(summary),
+                str(docx_bundle_path) if docx_bundle_path else None,
                 str(md_bundle_path) if md_bundle_path else None,
                 str(csv_bundle_path) if csv_bundle_path else None,
                 str(out_jsonl) if out_jsonl.exists() else None,
@@ -1332,6 +1342,7 @@ def build_webui(
                 grounding_json,
                 debug_json,
                 status_md,
+                docx_export,
                 md_export,
                 csv_export,
                 jsonl_export,

@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Smart MD/HTML Renderer & XSS Sanitizer**:
   - Auto-detects `html`, `markdown`, and `mixed` OCR output; renders HTML `<table>` (including truncated/unclosed tables and inline Markdown inside `<td>`), ragged GFM pipe tables, and `![image](...)` placeholders cleanly.
 - **User-Facing Exports (`paraocr.exports`)**:
-  - One-click **Markdown (`.md` / `.zip`)** and **Excel-ready UTF-8-BOM CSV Tables (`.csv` / `.zip`)** alongside structured `.jsonl`.
+  - One-click **Microsoft Word (`.docx` / `.zip`)** (zero-dependency OOXML generator with headings, bold/italic, bordered Word tables, and page breaks), **Markdown (`.md` / `.zip`)**, and **Excel-ready UTF-8-BOM CSV Tables (`.csv` / `.zip`)** alongside structured `.jsonl`.
 - **Stability-First Docker Compose & Hardware Auto-Detect Launchers**:
   - Added `Dockerfile`, 3-profile `docker-compose.yml` (`gpu-vllm`, `gpu-llama`, `cpu`), and 1-command auto-detect scripts (`scripts/start.sh` for Linux/macOS/WSL2, `scripts/start.ps1` for Windows PowerShell).
   - Added `--debug` flag to `paraocr webui` + `Telemetry` tab, and automatic 1-token CUDA JIT warmup + pinned `llama.cpp` `b13171` in `paraOCR_WebUI.ipynb`.
