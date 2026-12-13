@@ -21,7 +21,7 @@ from .config import DEFAULT_MODEL, MODEL_PRESETS, InferenceConfig, OCRConfig, Re
 from .exports import (
     export_docx_bundle,
     export_markdown_bundle,
-    export_tables_csv,
+    export_tables_xlsx,
     extract_tables_from_text,
     table_to_csv_string,
 )
@@ -781,8 +781,8 @@ def build_webui(
 
                 with gr.Accordion("Exports", open=True):
                     docx_export = gr.File(label="Word Document (.docx / .zip)", interactive=False)
+                    xlsx_export = gr.File(label="Excel Tables (.xlsx)", interactive=False)
                     md_export = gr.File(label="Markdown (.md / .zip)", interactive=False)
-                    csv_export = gr.File(label="Tables for Excel (.csv / .zip)", interactive=False)
                     jsonl_export = gr.File(label="Structured Archive (.jsonl)", interactive=False)
 
                 with gr.Accordion("Engine & Advanced Settings", open=False):
@@ -1226,8 +1226,8 @@ def build_webui(
 
             exports_dir = session_dir / "exports"
             docx_bundle_path = export_docx_bundle(collected, exports_dir)
+            xlsx_bundle_path, table_count = export_tables_xlsx(collected, exports_dir)
             md_bundle_path = export_markdown_bundle(collected, exports_dir)
-            csv_bundle_path, table_count = export_tables_csv(collected, exports_dir)
 
             batch_debug: dict[str, Any] = {
                 "request_config": {
@@ -1243,8 +1243,8 @@ def build_webui(
                 "batch_stats": stats.to_dict(),
                 "exports": {
                     "docx_bundle": str(docx_bundle_path.name) if docx_bundle_path else None,
+                    "tables_xlsx": str(xlsx_bundle_path.name) if xlsx_bundle_path else None,
                     "markdown_bundle": str(md_bundle_path.name) if md_bundle_path else None,
-                    "tables_csv_bundle": str(csv_bundle_path.name) if csv_bundle_path else None,
                     "tables_extracted": table_count,
                 },
                 "server_models": server_models,
@@ -1271,7 +1271,7 @@ def build_webui(
                 agg_tps = stats.total_completion_tokens / stats.wall_seconds
                 summary += f" · {stats.total_completion_tokens} tok ({agg_tps:.1f} tok/s)"
             if table_count > 0:
-                summary += f" · {table_count} table(s) exported to CSV"
+                summary += f" · {table_count} table(s) exported to Excel (.xlsx)"
             if errors:
                 summary += f"<br><strong>Errors:</strong><ul>{''.join(errors[:5])}</ul>"
 
@@ -1289,8 +1289,8 @@ def build_webui(
                 dbg_str,
                 _banner(summary),
                 str(docx_bundle_path) if docx_bundle_path else None,
+                str(xlsx_bundle_path) if xlsx_bundle_path else None,
                 str(md_bundle_path) if md_bundle_path else None,
-                str(csv_bundle_path) if csv_bundle_path else None,
                 str(out_jsonl) if out_jsonl.exists() else None,
             )
 
@@ -1343,8 +1343,8 @@ def build_webui(
                 debug_json,
                 status_md,
                 docx_export,
+                xlsx_export,
                 md_export,
-                csv_export,
                 jsonl_export,
             ],
         )
