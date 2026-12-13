@@ -10,7 +10,13 @@
 - **Built-in stratified benchmark (`paraocr bench`)**: measures CER, Median CER, WER, Median WER, bagF1, and throughput with per-category and per-file-format attribution.
 - **Zero-bloat install**: core client only requires `httpx`, `pymupdf`, `pillow`, and `tqdm` (no forced PyTorch/OpenCV install).
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)
+
+<p align="center">
+  <img src="assets/demo_webui_v3.jpg" alt="paraOCR v3.1 Web UI — Side-by-side Vietnamese financial statement OCR" width="100%" />
+  <br />
+  <em>paraOCR v3.1 Document Workbench: side-by-side verification of a stamped Vietnamese bank financial statement (<code>LightOnOCR-3-0.8B</code>) with smart MD/HTML table preview and one-click Word (<code>.docx</code>), Excel (<code>.xlsx</code>), Markdown, and <code>.jsonl</code> exports.</em>
+</p>
 
 ---
 
