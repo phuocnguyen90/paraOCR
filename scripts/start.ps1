@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     paraOCR v3 — Hardware Auto-Detect Launcher for Windows (PowerShell + Docker Desktop)
 .EXAMPLE
