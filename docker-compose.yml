@@ -123,7 +123,7 @@ services:
       - -c
       - "32768"
       - -np
-      - ${LLAMA_SLOTS:-8}
+      - ${LLAMA_SLOTS:-4}
       - -fa
       - "on"
     ports:

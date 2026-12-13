@@ -29,11 +29,12 @@ from .vlm_client import AsyncVLMClient
 
 _PIPE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
 _SEP_ROW_RE = re.compile(r"^\s*\|[\s:\-|]+\|\s*$")
-_HTML_BLOCK_RE = re.compile(r"(<table\b[^>]*>.*?</table>)", re.IGNORECASE | re.DOTALL)
+_HTML_BLOCK_RE = re.compile(r"(<table\b[^>]*>.*?(?:</table>|$))", re.IGNORECASE | re.DOTALL)
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 _UL_RE = re.compile(r"^\s*[-*+]\s+(.*)$")
 _OL_RE = re.compile(r"^\s*\d+\.\s+(.*)$")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
+_INLINE_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _ITALIC_RE = re.compile(r"(?<!\*)\*([^*\n]+?)\*(?!\*)")
 
@@ -148,11 +149,20 @@ _PREVIEW_CSS = """<style>
   background: rgba(128, 128, 128, 0.16);
   margin-bottom: 8px;
 }
+.paraocr-img-placeholder {
+  display: inline-block;
+  font-size: 12px;
+  font-style: italic;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px dashed rgba(128, 128, 128, 0.45);
+  opacity: 0.8;
+}
 </style>"""
 
 
 def _render_inline_md(text: str) -> str:
-    """Escape raw text and convert safe inline Markdown (**bold**, *italic*, `code`)."""
+    """Escape raw text and convert safe inline Markdown (**bold**, *italic*, `code`, image placeholders)."""
     escaped = html.escape(text, quote=True)
     # Protect inline code spans first so asterisks inside code are untouched
     code_slots: list[str] = []
@@ -162,6 +172,10 @@ def _render_inline_md(text: str) -> str:
         return f"\x00CODE{len(code_slots) - 1}\x00"
 
     escaped = _INLINE_CODE_RE.sub(_stash_code, escaped)
+    escaped = _INLINE_IMG_RE.sub(
+        lambda m: f"<span class='paraocr-img-placeholder'>[{m.group(1) or 'image'}: {m.group(2)}]</span>",
+        escaped,
+    )
     escaped = _BOLD_RE.sub(r"<strong>\1</strong>", escaped)
     escaped = _ITALIC_RE.sub(r"<em>\1</em>", escaped)
     for idx, slot in enumerate(code_slots):
@@ -170,11 +184,12 @@ def _render_inline_md(text: str) -> str:
 
 
 class _SafeHTMLSanitizer(HTMLParser):
-    """Allowlist HTML sanitizer for VLM-emitted HTML tables/blocks with inline Markdown support."""
+    """Allowlist HTML sanitizer for VLM-emitted HTML tables/blocks with auto-close on truncation."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self._out: list[str] = []
+        self._open_tags: list[str] = []
         self._drop_depth = 0
         self._in_pre = 0
 
@@ -201,6 +216,8 @@ class _SafeHTMLSanitizer(HTMLParser):
 
         attr_str = (" " + " ".join(safe_attrs)) if safe_attrs else ""
         self._out.append(f"<{low}{attr_str}>")
+        if low not in _VOID_TAGS:
+            self._open_tags.append(low)
 
     def handle_endtag(self, tag: str) -> None:
         low = tag.lower()
@@ -211,7 +228,12 @@ class _SafeHTMLSanitizer(HTMLParser):
             return
         if low == "pre":
             self._in_pre = max(0, self._in_pre - 1)
-        self._out.append(f"</{low}>")
+        if low in self._open_tags:
+            while self._open_tags:
+                top = self._open_tags.pop()
+                self._out.append(f"</{top}>")
+                if top == low:
+                    break
 
     def handle_data(self, data: str) -> None:
         if self._drop_depth > 0:
@@ -222,12 +244,16 @@ class _SafeHTMLSanitizer(HTMLParser):
             self._out.append(_render_inline_md(data))
 
     def get_html(self) -> str:
+        while self._open_tags:
+            self._out.append(f"</{self._open_tags.pop()}>")
         return "".join(self._out)
 
 
 def _sanitize_html_fragment(fragment: str) -> str:
+    # Strip any half-emitted trailing tag caused by max_tokens truncation (e.g. "<td")
+    cleaned = re.sub(r"<[^>]*$", "", fragment)
     parser = _SafeHTMLSanitizer()
-    parser.feed(fragment)
+    parser.feed(cleaned)
     parser.close()
     return parser.get_html()
 
@@ -541,7 +567,7 @@ def build_webui(
                     dpi = gr.Slider(label="Render DPI", minimum=100, maximum=300, value=200, step=25)
                 with gr.Row():
                     max_tokens = gr.Slider(
-                        label="Max Tokens / Page", minimum=256, maximum=4096, value=2048, step=256
+                        label="Max Tokens / Page", minimum=256, maximum=6144, value=4096, step=256
                     )
                     rep_penalty = gr.Slider(
                         label="Repetition Penalty", minimum=1.0, maximum=1.3, value=1.1, step=0.05

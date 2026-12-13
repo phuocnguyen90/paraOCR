@@ -304,3 +304,11 @@ def test_smart_md_html_renderer_and_sanitization():
     assert "Rendered: mixed" in out_mixed
     assert "<h2>Heading</h2>" in out_mixed
     assert "<td>Cell</td>" in out_mixed
+
+    # 4) Truncated/unclosed HTML table (e.g. hit max_tokens mid-row) + image placeholder
+    trunc = "![image](image_1.png)\n\n<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1"
+    assert detect_output_format(trunc) == "mixed"
+    out_trunc = render_smart_preview(trunc)
+    assert "&lt;table" not in out_trunc
+    assert "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>" in out_trunc
+    assert "[image: image_1.png]" in out_trunc
