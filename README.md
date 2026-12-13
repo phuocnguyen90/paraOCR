@@ -59,8 +59,8 @@ Evaluated on a **25-page stratified Vietnamese slice** of [`GreenNode/VieDocOCR-
 
 ## Get Started in 60 Seconds
 
-- **Docker (Windows & Linux — Recommended):** Clone and run `./scripts/start.sh` (Linux/macOS/WSL2) or `.\scripts\start.ps1` (Windows PowerShell) → open `http://localhost:7860`.
-- **Google Colab (Free T4 GPU):** Click **[Open in Colab](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)** → select **T4 GPU** → **Runtime → Run all**.
+- **Google Colab (Free T4 GPU — Easiest for Most Users):** Click **[Open in Colab](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)** → select **T4 GPU** → **Runtime → Run all** *(code hidden by default, ~1,000+ pages/session)*.
+- **Docker (Windows & Linux — Best for Local/Offline & Bulk Batches):** Clone and run `./scripts/start.sh` (Linux/macOS/WSL2) or `.\scripts\start.ps1` (Windows PowerShell) → open `http://localhost:7860`.
 - **Full Installation, CLI, `llama-server`, Benchmarking & Python API:** See **[docs/QUICKSTART.md](docs/QUICKSTART.md)**.
 
 ## License

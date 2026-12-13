@@ -59,8 +59,8 @@ Tính đến cuối năm 2026, các ứng dụng chat AI hàng đầu như **Cha
 
 ## Bắt đầu trong 60 giây
 
-- **Docker (Windows & Linux — Khuyên dùng để ổn định nhất):** Clone repo rồi chạy `./scripts/start.sh` (Linux/macOS/WSL2) hoặc `.\scripts\start.ps1` (Windows PowerShell) → mở `http://localhost:7860`.
-- **Google Colab (GPU T4 miễn phí):** Mở **[Open in Colab](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)** → chọn **T4 GPU** → **Runtime → Run all**.
+- **Google Colab (GPU T4 miễn phí — Dễ nhất cho đa số người dùng):** Mở **[Open in Colab](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)** → chọn **T4 GPU** → **Thời gian chạy → Chạy tất cả (`Ctrl + F9`)** *(ẩn sẵn code, xử lý ~1.000+ trang/phiên)*.
+- **Docker (Windows & Linux — Tối ưu khi chạy offline / xử lý số lượng rất lớn):** Clone repo rồi chạy `./scripts/start.sh` (Linux/macOS/WSL2) hoặc `.\scripts\start.ps1` (Windows PowerShell) → mở `http://localhost:7860`.
 - **Hướng dẫn chi tiết cài đặt, CLI, `llama-server`, Benchmark & Python API:** Xem **[docs/QUICKSTART.vi.md](docs/QUICKSTART.vi.md)**.
 
 ## Giấy phép
