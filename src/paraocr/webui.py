@@ -90,6 +90,89 @@ _VOID_TAGS = frozenset({"br", "hr", "col"})
 _DROP_CONTENT_TAGS = frozenset({"script", "style", "iframe", "object", "embed"})
 _SAFE_ALIGN = frozenset({"left", "center", "right"})
 
+_I18N: dict[str, dict[str, str]] = {
+    "EN": {
+        "subtitle": "Local VLM Document Workbench",
+        "docs_label": "Documents (PDF, PNG, JPG, TIFF, or ZIP)",
+        "mode_label": "Extraction Mode",
+        "mode_info": (
+            "plain: fast Markdown/HTML/tables for Word & Excel · "
+            "grounding: adds [0..1000] layout boxes overlaid on the scan"
+        ),
+        "mode_hint_plain": (
+            "<strong>Plain mode:</strong> Extracts clean Markdown, HTML tables &amp; LaTeX — "
+            "fastest and recommended for Word (.docx) and Excel (.xlsx) exports."
+        ),
+        "mode_hint_grounding": (
+            "<strong>Grounding mode:</strong> Adds <code>[0..1000]</code> layout bounding boxes "
+            "(title, table, text, figure) overlaid on the source image and exported to JSON."
+        ),
+        "run_btn": "Run OCR",
+        "idle_banner": "Idle — upload files and click Run OCR.",
+        "exports_acc": "Exports",
+        "docx_label": "Word Document (.docx / .zip)",
+        "xlsx_label": "Excel Tables (.xlsx)",
+        "md_label": "Markdown (.md / .zip)",
+        "jsonl_label": "Structured Archive (.jsonl)",
+        "advanced_acc": "Engine & Advanced Settings",
+        "refresh_btn": "Check Engine & Refresh Models",
+        "prev_btn": "Prev",
+        "next_btn": "Next",
+        "source_img": "Source Page (with Grounding Overlay)",
+        "empty_title": "Ready to extract",
+        "empty_body": (
+            "Upload one or more PDFs, images, or a ZIP archive on the left and click "
+            "<strong>Run OCR</strong>. Extracted Markdown, financial tables, and layout overlays "
+            "will appear here side by side with Word (.docx), Excel (.xlsx), and Markdown exports."
+        ),
+    },
+    "VI": {
+        "subtitle": "Trạm xử lý tài liệu VLM cục bộ",
+        "docs_label": "Tài liệu (PDF, PNG, JPG, TIFF hoặc ZIP)",
+        "mode_label": "Chế độ trích xuất OCR",
+        "mode_info": (
+            "plain: xuất Markdown/bảng HTML nhanh cho Word & Excel · "
+            "grounding: kèm khung tọa độ bố cục [0..1000] phủ lên trang gốc"
+        ),
+        "mode_hint_plain": (
+            "<strong>Chế độ Plain:</strong> Trích xuất Markdown, bảng HTML &amp; công thức LaTeX sạch — "
+            "nhanh nhất và tối ưu cho xuất Word (.docx) &amp; Excel (.xlsx)."
+        ),
+        "mode_hint_grounding": (
+            "<strong>Chế độ Grounding:</strong> Bổ sung khung tọa độ bố cục <code>[0..1000]</code> "
+            "(tiêu đề, bảng, văn bản, hình ảnh) vẽ đè lên ảnh gốc và xuất JSON."
+        ),
+        "run_btn": "Chạy OCR",
+        "idle_banner": "Sẵn sàng — tải tài liệu lên và nhấn Chạy OCR.",
+        "exports_acc": "Xuất tệp",
+        "docx_label": "Tài liệu Word (.docx / .zip)",
+        "xlsx_label": "Bảng Excel (.xlsx)",
+        "md_label": "Markdown (.md / .zip)",
+        "jsonl_label": "Dữ liệu có cấu trúc (.jsonl)",
+        "advanced_acc": "Cài đặt nâng cao & Máy chủ",
+        "refresh_btn": "Kiểm tra máy chủ & Tải lại model",
+        "prev_btn": "Trước",
+        "next_btn": "Sau",
+        "source_img": "Trang gốc (kèm khung tọa độ)",
+        "empty_title": "Sẵn sàng trích xuất",
+        "empty_body": (
+            "Tải lên một hoặc nhiều tệp PDF, hình ảnh hoặc ZIP ở cột trái rồi nhấn "
+            "<strong>Chạy OCR</strong>. Văn bản Markdown, bảng số liệu và khung bố cục "
+            "sẽ hiển thị song song cùng tệp xuất Word (.docx), Excel (.xlsx) và Markdown."
+        ),
+    },
+}
+
+
+def _tr(lang: str, key: str) -> str:
+    table = _I18N.get(lang, _I18N["EN"])
+    return table.get(key, _I18N["EN"][key])
+
+
+def _render_mode_hint_html(mode: str, lang: str = "EN") -> str:
+    key = "mode_hint_grounding" if mode == "grounding" else "mode_hint_plain"
+    return f"<div class='pocr-mode-hint'>{_tr(lang, key)}</div>"
+
 _APP_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
@@ -211,6 +294,15 @@ button.primary:hover {
   border: 1px solid var(--pocr-border);
   background: var(--pocr-surface-subtle);
   font-variant-numeric: tabular-nums;
+}
+.pocr-mode-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 7px 10px;
+  border-radius: var(--pocr-radius);
+  border: 1px solid var(--pocr-border);
+  background: var(--pocr-surface-subtle);
+  opacity: 0.88;
 }
 
 /* Rendered Preview Surface */
@@ -574,7 +666,7 @@ def _render_markdown_segment_to_html(md_segment: str) -> str:
     return "\n".join(out)
 
 
-def render_smart_preview(text: str) -> str:
+def render_smart_preview(text: str, *, lang: str = "EN") -> str:
     """
     Smart MD/HTML renderer for Gradio `gr.HTML`:
       - Detects HTML `<table>` blocks (even if truncated), Markdown pipe tables, or mixed MD+HTML.
@@ -586,12 +678,9 @@ def render_smart_preview(text: str) -> str:
         return (
             "<div class='paraocr-preview'>"
             "<div class='paraocr-empty'>"
-            "<div class='paraocr-empty-title'>Ready to extract</div>"
-            "<div class='paraocr-empty-body'>"
-            "Upload one or more PDFs, images, or a ZIP archive on the left and click "
-            "<strong>Run OCR</strong>. Extracted Markdown, financial tables, and layout overlays "
-            "will appear here side by side with Excel-ready CSV and Markdown exports."
-            "</div></div></div>"
+            f"<div class='paraocr-empty-title'>{_tr(lang, 'empty_title')}</div>"
+            f"<div class='paraocr-empty-body'>{_tr(lang, 'empty_body')}</div>"
+            "</div></div>"
         )
 
     working = text
@@ -616,18 +705,20 @@ def _render_engine_status_html(
     *,
     state: str,
     label: str,
+    lang: str = "EN",
 ) -> str:
     dot_cls = {
         "ok": "pocr-dot-ok",
         "warn": "pocr-dot-warn",
     }.get(state, "pocr-dot-idle")
     safe_label = html.escape(label, quote=True)
+    subtitle = html.escape(_tr(lang, "subtitle"), quote=True)
     return (
         "<div class='pocr-topbar'>"
         "<div class='pocr-brand'>"
         "<span class='pocr-wordmark'>paraOCR</span>"
         "<span class='pocr-ver'>v3.1</span>"
-        "<span class='pocr-subtitle'>Local VLM Document Workbench</span>"
+        f"<span class='pocr-subtitle'>{subtitle}</span>"
         "</div>"
         f"<div class='pocr-status-pill'><span class='pocr-dot {dot_cls}'></span>{safe_label}</div>"
         "</div>"
@@ -748,17 +839,29 @@ def build_webui(
         blocks_kwargs["css"] = _APP_CSS
 
     with gr.Blocks(**blocks_kwargs) as demo:
-        # Top Application Bar with live Engine Status pill
-        topbar_html = gr.HTML(
-            value=_render_engine_status_html(
-                state="idle",
-                label=f"Checking engine at {default_base_url}...",
+        # Top Application Bar with live Engine Status pill + EN/VI toggle
+        with gr.Row(equal_height=True):
+            topbar_html = gr.HTML(
+                value=_render_engine_status_html(
+                    state="idle",
+                    label=f"Checking engine at {default_base_url}...",
+                    lang="EN",
+                ),
+                scale=9,
             )
-        )
+            lang_radio = gr.Radio(
+                choices=["EN", "VI"],
+                value="EN",
+                show_label=False,
+                container=False,
+                scale=1,
+                min_width=110,
+            )
 
         results_state = gr.State({})  # filename -> OCRResult
         debug_state = gr.State({})  # batch-level telemetry
         page_idx_state = gr.State(0)  # 0-indexed active page
+        engine_status_state = gr.State(("idle", f"Checking engine at {default_base_url}..."))
 
         with gr.Row(equal_height=False):
             # -----------------------------------------------------------------
@@ -766,26 +869,28 @@ def build_webui(
             # -----------------------------------------------------------------
             with gr.Column(scale=1, min_width=310):
                 files_in = gr.File(
-                    label="Documents (PDF, PNG, JPG, TIFF, or ZIP)",
+                    label=_tr("EN", "docs_label"),
                     file_count="multiple",
                 )
                 mode_radio = gr.Radio(
-                    label="Extraction Mode",
+                    label=_tr("EN", "mode_label"),
+                    info=_tr("EN", "mode_info"),
                     choices=["plain", "grounding"],
                     value="plain",
                 )
-                run_btn = gr.Button("Run OCR", variant="primary", size="lg")
+                mode_hint_html = gr.HTML(value=_render_mode_hint_html("plain", "EN"))
+                run_btn = gr.Button(_tr("EN", "run_btn"), variant="primary", size="lg")
                 status_md = gr.Markdown(
-                    value="<div class='pocr-run-banner'>Idle — upload files and click Run OCR.</div>"
+                    value=f"<div class='pocr-run-banner'>{_tr('EN', 'idle_banner')}</div>"
                 )
 
-                with gr.Accordion("Exports", open=True):
-                    docx_export = gr.File(label="Word Document (.docx / .zip)", interactive=False)
-                    xlsx_export = gr.File(label="Excel Tables (.xlsx)", interactive=False)
-                    md_export = gr.File(label="Markdown (.md / .zip)", interactive=False)
-                    jsonl_export = gr.File(label="Structured Archive (.jsonl)", interactive=False)
+                with gr.Accordion(_tr("EN", "exports_acc"), open=True) as exports_acc:
+                    docx_export = gr.File(label=_tr("EN", "docx_label"), interactive=False)
+                    xlsx_export = gr.File(label=_tr("EN", "xlsx_label"), interactive=False)
+                    md_export = gr.File(label=_tr("EN", "md_label"), interactive=False)
+                    jsonl_export = gr.File(label=_tr("EN", "jsonl_label"), interactive=False)
 
-                with gr.Accordion("Engine & Advanced Settings", open=False):
+                with gr.Accordion(_tr("EN", "advanced_acc"), open=False) as advanced_acc:
                     base_url = gr.Textbox(
                         label="OpenAI-Compatible Base URL",
                         value=default_base_url,
@@ -871,7 +976,7 @@ def build_webui(
         # ---------------------------------------------------------------------
         # Helpers & Event Handlers
         # ---------------------------------------------------------------------
-        async def _probe_engine(url: str, key: str, current_model: str):
+        async def _probe_engine(url: str, key: str, current_model: str, lang: str):
             clean_url = (url or default_base_url).strip()
             inf_cfg = InferenceConfig(
                 base_url=clean_url,
@@ -882,11 +987,10 @@ def build_webui(
                 async with AsyncVLMClient(inf_cfg) as client:
                     resp = await client.client.get("/models", timeout=5.0)
                     if resp.status_code != 200:
+                        st = ("warn", f"Engine HTTP {resp.status_code} · {clean_url}")
                         return (
-                            _render_engine_status_html(
-                                state="warn",
-                                label=f"Engine HTTP {resp.status_code} · {clean_url}",
-                            ),
+                            _render_engine_status_html(state=st[0], label=st[1], lang=lang),
+                            st,
                             gr.update(),
                         )
                     data = resp.json()
@@ -897,7 +1001,6 @@ def build_webui(
                     ]
                     merged = list(dict.fromkeys([*live_ids, *model_choices]))
                     selected = live_ids[0] if live_ids else current_model
-                    # Extract quant/backend detail if available (e.g. llama-server ftype)
                     detail = ""
                     if data.get("data"):
                         first = data["data"][0]
@@ -906,19 +1009,17 @@ def build_webui(
                         tags = [t for t in (owned, ftype) if t]
                         if tags:
                             detail = f" ({' · '.join(tags)})"
+                    st = ("ok", f"Connected · {selected}{detail}")
                     return (
-                        _render_engine_status_html(
-                            state="ok",
-                            label=f"Connected · {selected}{detail}",
-                        ),
+                        _render_engine_status_html(state=st[0], label=st[1], lang=lang),
+                        st,
                         gr.update(choices=merged, value=selected),
                     )
             except Exception:
+                st = ("warn", f"Engine Offline · {clean_url}")
                 return (
-                    _render_engine_status_html(
-                        state="warn",
-                        label=f"Engine Offline · {clean_url}",
-                    ),
+                    _render_engine_status_html(state=st[0], label=st[1], lang=lang),
+                    st,
                     gr.update(),
                 )
 
@@ -1302,15 +1403,76 @@ def build_webui(
                 return "</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>"
             return ""
 
+        def _switch_language(
+            lang: str,
+            mode: str,
+            results_map: dict[str, OCRResult],
+            eng_status: tuple[str, str],
+        ):
+            st_kind, st_lbl = eng_status if eng_status else ("idle", default_base_url)
+            preview_update = gr.update() if results_map else render_smart_preview("", lang=lang)
+            banner_update = (
+                gr.update()
+                if results_map
+                else f"<div class='pocr-run-banner'>{_tr(lang, 'idle_banner')}</div>"
+            )
+            return (
+                _render_engine_status_html(state=st_kind, label=st_lbl, lang=lang),
+                gr.update(label=_tr(lang, "docs_label")),
+                gr.update(label=_tr(lang, "mode_label"), info=_tr(lang, "mode_info")),
+                _render_mode_hint_html(mode, lang),
+                gr.update(value=_tr(lang, "run_btn")),
+                banner_update,
+                gr.update(label=_tr(lang, "exports_acc")),
+                gr.update(label=_tr(lang, "docx_label")),
+                gr.update(label=_tr(lang, "xlsx_label")),
+                gr.update(label=_tr(lang, "md_label")),
+                gr.update(label=_tr(lang, "jsonl_label")),
+                gr.update(label=_tr(lang, "advanced_acc")),
+                gr.update(value=_tr(lang, "refresh_btn")),
+                gr.update(value=_tr(lang, "prev_btn")),
+                gr.update(value=_tr(lang, "next_btn")),
+                gr.update(label=_tr(lang, "source_img")),
+                preview_update,
+            )
+
         demo.load(
             fn=_probe_engine,
-            inputs=[base_url, api_key, model_dd],
-            outputs=[topbar_html, model_dd],
+            inputs=[base_url, api_key, model_dd, lang_radio],
+            outputs=[topbar_html, engine_status_state, model_dd],
         )
         refresh_btn.click(
             fn=_probe_engine,
-            inputs=[base_url, api_key, model_dd],
-            outputs=[topbar_html, model_dd],
+            inputs=[base_url, api_key, model_dd, lang_radio],
+            outputs=[topbar_html, engine_status_state, model_dd],
+        )
+        mode_radio.change(
+            fn=_render_mode_hint_html,
+            inputs=[mode_radio, lang_radio],
+            outputs=[mode_hint_html],
+        )
+        lang_radio.change(
+            fn=_switch_language,
+            inputs=[lang_radio, mode_radio, results_state, engine_status_state],
+            outputs=[
+                topbar_html,
+                files_in,
+                mode_radio,
+                mode_hint_html,
+                run_btn,
+                status_md,
+                exports_acc,
+                docx_export,
+                xlsx_export,
+                md_export,
+                jsonl_export,
+                advanced_acc,
+                refresh_btn,
+                prev_btn,
+                next_btn,
+                page_img,
+                rendered_preview,
+            ],
         )
         model_dd.change(fn=_auto_prompt_for_model, inputs=[model_dd], outputs=[custom_prompt])
 

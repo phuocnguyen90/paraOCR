@@ -12,10 +12,12 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)
 
+| Rendered Financial Statement (`Preview`) | Complex Regulatory Table (`Raw HTML`) |
+| :---: | :---: |
+| ![paraOCR v3.1 Web UI — Financial Statement Preview](assets/demo_webui_v3.jpg) | ![paraOCR v3.1 Web UI — Customs HS-Code Table HTML](assets/demo_webui_raw_html.jpg) |
+
 <p align="center">
-  <img src="assets/demo_webui_v3.jpg" alt="paraOCR v3.1 Web UI — Side-by-side Vietnamese financial statement OCR" width="100%" />
-  <br />
-  <em>paraOCR v3.1 Document Workbench: side-by-side verification of a stamped Vietnamese bank financial statement (<code>LightOnOCR-3-0.8B</code>) with smart MD/HTML table preview and one-click Word (<code>.docx</code>), Excel (<code>.xlsx</code>), Markdown, and <code>.jsonl</code> exports.</em>
+  <em>paraOCR v3.1 Document Workbench (<code>EN / VI</code>): side-by-side verification of stamped Vietnamese financial &amp; regulatory documents (<code>LightOnOCR-3-0.8B</code>) with smart MD/HTML preview and one-click Word (<code>.docx</code>), Excel (<code>.xlsx</code>), Markdown, and <code>.jsonl</code> exports.</em>
 </p>
 
 ---
