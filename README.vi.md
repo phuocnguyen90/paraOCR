@@ -27,6 +27,7 @@ Tính đến cuối năm 2026, các ứng dụng chat AI hàng đầu như **Cha
 2. **Bảo mật dữ liệu, Không dùng để huấn luyện & Tuân thủ (Privacy & Compliance):**
    - **Chạy 100% cục bộ (offline/local)** trên máy Windows/Linux cá nhân (có GPU hoặc chỉ dùng CPU) hoặc chạy trên **môi trường đám mây tách biệt (Google Colab / máy chủ cloud riêng)** nơi bạn tự kiểm soát container và trọng số mô hình mã nguồn mở.
    - Ngay cả khi chạy trên cloud (như Google Colab hay máy chủ GCP/AWS riêng), báo cáo tài chính, hợp đồng, hồ sơ thuế hay giấy tờ tùy thân của bạn nằm trong runtime tạm thời và **không bị thu thập để huấn luyện mô hình** — khác biệt căn bản về bản chất so với việc tải tài liệu lên ứng dụng chat như ChatGPT hay Gemini, đặc biệt ở **gói miễn phí** (nơi hội thoại và tệp tải lên thường được sử dụng để huấn luyện AI).
+   - > **Lưu ý miễn trừ trách nhiệm về tuân thủ:** Tùy thuộc vào quy định pháp luật hiện hành và chính sách bảo mật nội bộ của từng doanh nghiệp, việc tải tài liệu nhạy cảm lên Google Colab hoặc hạ tầng đám mây bên thứ ba có thể đáp ứng hoặc **không** đáp ứng các tiêu chuẩn bảo mật/lưu trữ dữ liệu nghiêm ngặt. Hãy cân nhắc trước khi sử dụng môi trường đám mây và ưu tiên **cài đặt chạy 100% cục bộ (Docker / máy cá nhân)** khi có yêu cầu tuân thủ khắt khe.
 
 ---
 

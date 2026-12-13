@@ -27,6 +27,7 @@ As of late 2026, frontier chat apps like **ChatGPT** and **Google Gemini** are a
 2. **Data Privacy, Zero Training & Compliance:**
    - **Run 100% locally** (air-gapped on your own Windows/Linux machine — GPU or CPU-only) or in an **isolated self-hosted / Google Colab / cloud GPU runtime** where you control the container and open weights.
    - Even when run on cloud compute (such as Google Colab or your own GCP/AWS instance), your financial statements, contracts, tax filings, and IDs stay inside your ephemeral runtime and are **not used for model training** — fundamentally different from consumer chat apps like ChatGPT or Gemini, especially on **free plans** where uploaded files and conversations are commonly used to train future models.
+   - > **Compliance Disclaimer:** Depending on your jurisdiction's regulations and internal company security policies, uploading sensitive documents to Google Colab or third-party cloud infrastructure may or may not satisfy strict privacy/data-residency compliance requirements. Use cloud runtimes at your own discretion, and prefer the **100% local Docker / native installation** whenever strict compliance is required.
 
 ---
 
