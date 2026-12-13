@@ -226,3 +226,152 @@ async def test_sqlite_wal_mid_batch_crash_on_12_real_protonx_pdfs(tmp_path: Path
     stats3 = await OCRPipeline(cfg, show_progress=False).run_async()
     assert stats3.files_skipped_completed == 12
     assert stats3.pages_processed == 0
+
+
+@pytest.mark.asyncio
+async def test_retry_transient_503_and_connect_error_recovery(tmp_path: Path):
+    """
+    Verify AsyncVLMClient retries transient 503 and ConnectError with backoff and succeeds
+    on attempt 3 without failing the document.
+    """
+    input_dir = tmp_path / "docs"
+    input_dir.mkdir()
+    _make_multipage_scanned_pdf(input_dir / "flaky.pdf", pages=1)
+
+    cfg = OCRConfig(
+        input_dir=input_dir,
+        output_path=tmp_path / "retry_ok.jsonl",
+        state_db_path=tmp_path / "retry_ok.db",
+        export_markdown=False,
+        render=RenderConfig(dpi=150, cpu_workers=1, enable_native_text_fastpath=False),
+        inference=InferenceConfig(
+            base_url="http://mock-retry.local/v1",
+            model="lighton-0.8b",
+            concurrency=1,
+            max_retries=3,
+            retry_backoff_seconds=0.01,
+        ),
+    )
+
+    attempts = 0
+
+    def _flaky_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, text="Service temporarily overloaded")
+        if attempts == 2:
+            raise httpx.ConnectError("Transient socket reset", request=request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Recovered on attempt 3"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 10},
+            },
+        )
+
+    with respx.mock(assert_all_called=True) as router:
+        router.post("http://mock-retry.local/v1/chat/completions").mock(side_effect=_flaky_handler)
+        stats = await OCRPipeline(cfg, show_progress=False).run_async()
+
+    assert attempts == 3
+    assert stats.files_ocr == 1
+    assert stats.files_failed == 0
+    rec = json.loads((tmp_path / "retry_ok.jsonl").read_text(encoding="utf-8").strip())
+    assert rec["pages"][0]["text"] == "Recovered on attempt 3"
+
+
+@pytest.mark.asyncio
+async def test_retry_fail_fast_on_400_and_read_timeout_and_batch_isolation(tmp_path: Path):
+    """
+    Verify:
+      1) Non-retryable 400 Bad Request fails fast (1 attempt, never 3).
+      2) httpx.ReadTimeout fails fast (1 attempt, never 3) and surfaces ReadTimeout in error.
+      3) A failing file does not abort healthy sibling files in the same batch.
+    """
+    # Part A: 400 Bad Request -> fails fast on attempt 1
+    dir_400 = tmp_path / "case_400"
+    dir_400.mkdir()
+    _make_multipage_scanned_pdf(dir_400 / "bad_req.pdf", pages=1)
+    cfg_400 = OCRConfig(
+        input_dir=dir_400,
+        output_path=tmp_path / "out_400.jsonl",
+        state_db_path=tmp_path / "state_400.db",
+        export_markdown=False,
+        render=RenderConfig(dpi=150, cpu_workers=1, enable_native_text_fastpath=False),
+        inference=InferenceConfig(
+            base_url="http://mock-400.local/v1",
+            model="lighton-0.8b",
+            concurrency=1,
+            max_retries=3,
+            retry_backoff_seconds=0.01,
+        ),
+    )
+    calls_400 = 0
+
+    def _return_400(request: httpx.Request) -> httpx.Response:
+        nonlocal calls_400
+        calls_400 += 1
+        return httpx.Response(400, text="Invalid image payload")
+
+    with respx.mock(assert_all_called=True) as router:
+        router.post("http://mock-400.local/v1/chat/completions").mock(side_effect=_return_400)
+        stats_400 = await OCRPipeline(cfg_400, show_progress=False).run_async()
+
+    assert calls_400 == 1, f"400 Bad Request must not retry; got {calls_400} attempts"
+    assert stats_400.files_failed == 1
+
+    # Part B: ReadTimeout on doc 1 + 429->200 recovery on doc 2 in the same batch
+    dir_mix = tmp_path / "case_mix"
+    dir_mix.mkdir()
+    _make_multipage_scanned_pdf(dir_mix / "a_timeout.pdf", pages=1)
+    _make_multipage_scanned_pdf(dir_mix / "b_rate_limited.pdf", pages=1)
+    cfg_mix = OCRConfig(
+        input_dir=dir_mix,
+        output_path=tmp_path / "out_mix.jsonl",
+        state_db_path=tmp_path / "state_mix.db",
+        export_markdown=False,
+        render=RenderConfig(dpi=150, cpu_workers=1, enable_native_text_fastpath=False),
+        inference=InferenceConfig(
+            base_url="http://mock-mix.local/v1",
+            model="lighton-0.8b",
+            concurrency=1,
+            max_retries=3,
+            retry_backoff_seconds=0.01,
+        ),
+    )
+    mix_calls = 0
+
+    def _mixed_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal mix_calls
+        mix_calls += 1
+        # Doc 1 (attempt 1): ReadTimeout -> must fail fast without retrying
+        if mix_calls == 1:
+            raise httpx.ReadTimeout("", request=request)
+        # Doc 2 (attempt 1): 429 -> retries and succeeds on next call
+        if mix_calls == 2:
+            return httpx.Response(429, text="Rate limited")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Doc 2 succeeded after 429"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 12},
+            },
+        )
+
+    with respx.mock(assert_all_called=True) as router:
+        router.post("http://mock-mix.local/v1/chat/completions").mock(side_effect=_mixed_handler)
+        stats_mix = await OCRPipeline(cfg_mix, show_progress=False).run_async()
+
+    # Exact call budget: 1 (ReadTimeout fail-fast) + 2 (429 -> 200) = 3 total
+    assert mix_calls == 3
+    assert stats_mix.files_failed == 1
+    assert stats_mix.files_ocr == 1
+    recs = [
+        json.loads(line)
+        for line in (tmp_path / "out_mix.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    by_name = {Path(r["source_path"]).name: r for r in recs}
+    assert "ReadTimeout" in (by_name["a_timeout.pdf"]["error"] or "")
+    assert by_name["b_rate_limited.pdf"]["pages"][0]["text"] == "Doc 2 succeeded after 429"
