@@ -1,14 +1,8 @@
-# paraOCR v3
+# paraOCR v3.1
 
-**High-throughput async batch OCR for consumer GPUs, powered by LightOnOCR-3 and vLLM / OpenAI-compatible VLM servers.**
+**Private, high-throughput batch OCR for consumer hardware and cloud GPUs — powered by LightOnOCR-3, vLLM, and `llama.cpp`.**
 
-`paraOCR` v3 modernizes batch document OCR for the late-2026 VLM landscape:
-- **End-to-end VLM OCR with LightOnOCR-3** (`0.8B` / `1B` / `4B`) — plus presets for **PaddleOCR-VL-1.6**, **Nemotron-3.5-Parse**, and any OpenAI-compatible VLM.
-- **Continuous-batching architecture**: a single `vllm serve` (or `llama-server`) instance owns the GPU via PagedAttention / slot-based batching, fed by a bounded `asyncio` streaming client (`--concurrency 16..64`).
-- **Flat-RAM streaming**: `ProcessPoolExecutor` renders PDF pages via PyMuPDF directly to in-memory JPEG/PNG bytes (capped to LightOnOCR-3's `1540px` longest edge) into a bounded `asyncio.Queue`.
-- **Crash-safe SQLite WAL resume**: atomic page-level checkpointing lets you `Ctrl+C` and resume massive corpora without re-running finished pages.
-- **Built-in stratified benchmark (`paraocr bench`)**: measures CER, Median CER, WER, Median WER, bagF1, and throughput with per-category and per-file-format attribution.
-- **Zero-bloat install**: core client only requires `httpx`, `pymupdf`, `pillow`, and `tqdm` (no forced PyTorch/OpenCV install).
+**English** · [Tiếng Việt](README.vi.md) · [Quickstart Guide](docs/QUICKSTART.md) · [Benchmarks](tests/benchmark.md) · [Changelog](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)
 
@@ -22,203 +16,52 @@
 
 ---
 
-## Late-2026 Consumer GPU Benchmark (RTX 3060 12 GB)
+## Why paraOCR When ChatGPT & Gemini Already Exist?
 
-Evaluated on a **25-page stratified Vietnamese slice** of [`GreenNode/VieDocOCR-Benchmark`](https://huggingface.co/datasets/GreenNode/VieDocOCR-Benchmark) (**5 categories × 5 pages**, across **10 `.pdf`**, **10 `.png`**, and **5 `.jpg`**; `vllm 0.35.0`, `--enforce-eager`, 0 failures). Full report and per-category/per-format breakdowns in [tests/benchmark.md](tests/benchmark.md).
+As of late 2026, frontier chat apps like **ChatGPT** and **Google Gemini** are already excellent at reading a handful of PDFs or screenshots ad hoc. So why bother running `paraOCR`?
 
-| Model | Params | Inference Time (25p) | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ | Stability |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`lightonai/LightOnOCR-3-0.8B`** | 0.8B | 49 s (`0.51 p/s`) | **0.161** | **0.092** | **0.205** | **0.109** | **0.856** | 1.74× |
-| **`PaddlePaddle/PaddleOCR-VL-1.6`** | 0.9B | **41 s** (`0.61 p/s`) | 0.180 | 0.155 | 0.309 | 0.227 | 0.785 | 1.16× |
-| **`nvidia/Nemotron-3.5-Parse`** | ~0.9B | 45 s (`0.56 p/s`) | 0.223 | 0.228 | 0.359 | 0.366 | 0.761 | **0.98×** |
-| **`opendatalab/MinerU2.5-2509-1.2B`** *(1-pass)* | 1.2B | 126 s (`0.20 p/s`) | 2.918 | 0.368 | 3.642 | 0.883 | 0.175 | 7.92× |
-
-- **Warm CUDA-graph peak (RTX 3060 12 GB):** With a warm `paraocr serve lighton-0.8b --max-num-seqs 24` server (no `--enforce-eager`), `LightOnOCR-3-0.8B` runs the 25-page batch in **17.90 s (`1.40 pages/s`, `930 tok/s` decode)** — **2.7× faster than v2.2 EasyOCR** (`0.52 p/s`) and **1.65× faster than v2.2 Tesseract** (`0.85 p/s`).
-- **Best all-rounder for Vietnamese:** `lighton-0.8b` wins 4 of 5 categories (`meddies_table` 0.052 WER, `mdpvi_digital` 0.162 WER, `mdpvi_mixed` 0.235 WER, `handwriting` 0.515 WER) in just 1.63 GiB VRAM.
-- **Fastest / best clean prose:** `paddleocr-vl-1.6` is fastest overall (0.61 p/s); `nemotron-3.5-parse` leads clean printed prose (`0.028` WER / `0.006` CER) and is ideal for English/European pipelines.
+1. **Built for Large-Scale Batch Operations:**
+   - Process hundreds or thousands of PDFs and scans unattended with continuous batching (**`1.40 pages/s` / `930 tok/s`** on a single RTX 3060 12 GB), flat RAM usage, and **crash-safe SQLite WAL resume** — no copy-pasting from chat windows, no rate limits, and no per-page API bills.
+   - Deterministic, repeatable exports straight to **Microsoft Word (`.docx`)**, **multi-sheet Excel (`.xlsx`)**, **Markdown (`.md`)**, and **structured `.jsonl`** with optional `[0..1000]` layout grounding boxes.
+2. **Data Privacy, Zero Training & Compliance:**
+   - **Run 100% locally** (air-gapped on your own Windows/Linux machine — GPU or CPU-only) or in an **isolated self-hosted / Google Colab / cloud GPU runtime** where you control the container and open weights.
+   - Even when run on cloud compute (such as Google Colab or your own GCP/AWS instance), your financial statements, contracts, tax filings, and IDs stay inside your ephemeral runtime and are **not used for model training** — fundamentally different from consumer chat apps like ChatGPT or Gemini, especially on **free plans** where uploaded files and conversations are commonly used to train future models.
 
 ---
 
-## Zero-Setup Launch (Recommended for Stability)
+## Key Capabilities
 
-### Option A: Docker Compose (Windows & Linux — Pinned Dependencies)
-Avoid CUDA toolkit, Python, and PyTorch version conflicts entirely. Run the hardware auto-detector (picks `gpu-vllm`, `gpu-llama`, or `cpu` automatically):
-
-```bash
-git clone https://github.com/phuocnguyen90/paraOCR.git
-cd paraOCR
-
-# Linux / macOS / WSL2
-./scripts/start.sh
-
-# Windows (PowerShell + Docker Desktop)
-.\scripts\start.ps1
-```
-
-Or pick a profile explicitly:
-```bash
-docker compose --profile gpu-vllm up --build   # NVIDIA Ampere+ (RTX 30xx/40xx/50xx, L4, A100; >=8 GB VRAM)
-docker compose --profile gpu-llama up --build  # Any NVIDIA GPU (incl. Turing T4 / RTX 20xx / GTX 16xx; >=4 GB VRAM)
-docker compose --profile cpu up --build        # CPU-only laptop (Q4_K_M, ~1.3 GiB RAM)
-```
-Then open **http://localhost:7860** (Gradio Web UI with smart MD/HTML preview, grounding overlays, and Debug telemetry).
-
-### Option B: Google Colab (Free Tier T4 / L4 / A100)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)
-
-Select **Runtime → Change runtime type → T4 GPU**, then **Runtime → Run all**. The notebook automatically uses pinned CUDA `llama-server` (`b13171`, `Q4_K_M` or `Q8_0`, `-np 8`) on T4 and `vLLM` on L4/A100.
+- **End-to-End VLM OCR (`LightOnOCR-3` 0.8B / 1B / 4B):** Plus presets for **PaddleOCR-VL-1.6**, **Nemotron-3.5-Parse**, and any OpenAI-compatible VLM server (`vllm serve`, `llama-server`, Ollama, Runpod).
+- **Modern Document Workbench (`EN / VI`):** Side-by-side original scan + smart MD/HTML table preview, `plain` vs `grounding` layout overlay modes, live `/v1/models` engine health indicator, and telemetry tab.
+- **Zero-Dependency Office Exports:** One-click **Word (`.docx` / `.zip`)**, **multi-sheet Excel (`.xlsx`)** with frozen headers and full Vietnamese UTF-8 support, **Markdown (`.md` / `.zip`)**, and **`.jsonl`**.
+- **Stability-First Packaging:** 1-command hardware auto-detect Docker launchers (`scripts/start.sh` & `scripts/start.ps1` across `gpu-vllm`, `gpu-llama`, and `cpu` profiles), lean native `uv` install, and a pinned 1-click Google Colab notebook.
 
 ---
 
-## Native Installation (Clone & Replicate)
+## Late-2026 Consumer Hardware Benchmarks
 
-Requires **Python 3.11+**. Recommended with [`uv`](https://docs.astral.sh/uv/) (standard `pip` also works):
+Evaluated on a **25-page stratified Vietnamese slice** of [`GreenNode/VieDocOCR-Benchmark`](https://huggingface.co/datasets/GreenNode/VieDocOCR-Benchmark) (**5 categories × 5 pages**, across `.pdf`, `.png`, `.jpg`; full report in [tests/benchmark.md](tests/benchmark.md)):
 
-```bash
-git clone https://github.com/phuocnguyen90/paraOCR.git
-cd paraOCR
+| Model | Params | CER ↓ | Median CER ↓ | WER ↓ | Median WER ↓ | bagF1 ↑ | Stability |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`lightonai/LightOnOCR-3-0.8B`** | 0.8B | **0.161** | **0.092** | **0.205** | **0.109** | **0.856** | 1.74× |
+| **`PaddlePaddle/PaddleOCR-VL-1.6`** | 0.9B | 0.180 | 0.155 | 0.309 | 0.227 | 0.785 | 1.16× |
+| **`nvidia/Nemotron-3.5-Parse`** | ~0.9B | 0.223 | 0.228 | 0.359 | 0.366 | 0.761 | **0.98×** |
 
-# Create virtual environment
-uv venv --python 3.12
-source .venv/bin/activate
-
-# Option 1: Lean client only (connects to an external vLLM, llama-server, Ollama, or Runpod endpoint)
-uv pip install -e .
-
-# Option 2: Client + local vLLM serving (Linux/WSL2 with NVIDIA GPU)
-uv pip install -e ".[vllm]"
-
-# Option 3: Everything (vLLM + Gradio Web UI + HF benchmark loader)
-uv pip install -e ".[all]"
-```
-
-With standard `pip`:
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[vllm]"
-```
-
-### Environment Variables (Optional)
-Copy `.env.example` to `.env` if you want faster HuggingFace weight downloads or gated benchmark access:
-```bash
-cp .env.example .env
-# Edit .env and set HF_TOKEN=...
-```
-
-> **Consumer GPU note (no CUDA dev toolkit / `nvcc`):** `paraocr`'s managed vLLM launcher automatically sets `VLLM_USE_FLASHINFER_SAMPLER=0` when `nvcc` is not on `PATH` and caps LightOnOCR-3/Qwen vision encoder cache to `1540×1540` (`max_pixels=2371600`, `video=0`).
+| Hardware / Runtime | Engine & Model | Throughput / Speed | Notes |
+| :--- | :--- | :---: | :--- |
+| **RTX 3060 12 GB (Warm + CUDA Graphs)** | `vLLM 0.35.0` · `LightOnOCR-3-0.8B` | **1.40 pages/s** (`930 tok/s`) | **2.7× faster** than v2.2 EasyOCR (`0.52 p/s`) |
+| **Google Colab Free T4 (`sm_75`)** | `llama-server` CUDA · `Q8_0` | **~103 tok/s** (`4.6s` prose / `9.7s` dense table) | 5× faster than FP32 vLLM on T4; 1-click notebook |
+| **CPU-Only (i5-12400F, 6C AVX2)** | `llama-server` · `Q4_K_M` (`-np 4`) | **0.044 pages/s** (`22.6s/p`, `1.33 GiB` RAM) | **6.0× faster** than `vllm-cpu` BF16 |
 
 ---
 
-## Quickstart
+## Get Started in 60 Seconds
 
-### 1. One-Command Managed vLLM Run
-Let `paraocr` spawn `vllm serve`, wait for `/health`, stream all documents, and shut down cleanly:
-
-```bash
-# Plain mode (clean Markdown + tables + LaTeX)
-paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b --managed-vllm -c 16
-
-# Grounding mode (Markdown + [0..1000] layout bounding boxes)
-paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b --mode grounding --managed-vllm -c 16
-```
-
-### 2. Dedicated Server + Client (Best for Repeated Runs)
-```bash
-# Terminal 1: start vLLM tuned for consumer GPUs
-paraocr serve lighton-0.8b --gpu-memory-utilization 0.85 --max-num-seqs 24
-
-# Terminal 2: stream documents against it
-paraocr run -i ./my_docs -o ./results.jsonl --model lighton-0.8b -c 16
-```
-
-### 3. Using `llama.cpp` (`llama-server`) or Any External Endpoint
-```bash
-# Start llama-server with LightOnOCR-3 GGUF + mmproj (CPU or GPU)
-llama-server \
-  -m ./LightOnOCR-3-0.8B.Q4_K_M.gguf \
-  --mmproj ./LightOnOCR-3-0.8B.mmproj-q8_0.gguf \
-  --reasoning-format none \
-  --port 8000 -np 4 -fa on
-
-# Point paraOCR at it
-paraocr run -i ./my_docs -o ./results.jsonl \
-  --base-url http://127.0.0.1:8000/v1 \
-  --model LightOnOCR-3-0.8B \
-  -c 8
-```
-
-### 4. Model Presets
-| Alias (`--model`) | HuggingFace Repo | Notes |
-| :--- | :--- | :--- |
-| `lighton-0.8b` *(default)* | `lightonai/LightOnOCR-3-0.8B` | Best Vietnamese/multilingual balance on 12 GB GPUs |
-| `lighton-1b` | `lightonai/LightOnOCR-3-1B` | Legacy LightOnOCR-2 architecture compatibility |
-| `lighton-4b` | `lightonai/LightOnOCR-3-4B` | Highest fidelity on 16–24 GB GPUs |
-| `paddleocr-vl-1.6` | `PaddlePaddle/PaddleOCR-VL-1.6` | Fastest 0.9B VLM; pass `--prompt "OCR:" --temperature 0` |
-| `nemotron-3.5-parse` | `nvidia/Nemotron-3.5-Parse` | Pass `--trust-remote-code --temperature 0 --prompt '</s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>'` |
-| `mineru2.5` | `opendatalab/MinerU2.5-2509-1.2B` | Pass `--prompt $'\nText Recognition:' --temperature 0` |
-
----
-
-## Benchmarking (`paraocr bench`)
-
-Measure **CER**, **Median CER**, **WER**, **Median WER**, **bagF1**, **stability**, and **throughput** with automatic **per-category** (subfolder) and **per-file-format** (`.pdf`/`.png`/`.jpg`) attribution:
-
-```bash
-# Optional: pull a 25-page stratified slice from GreenNode/VieDocOCR-Benchmark (requires HF_TOKEN in .env)
-set -a && source .env && set +a
-python scripts/fetch_viedococr_slice.py
-
-# Run benchmark with managed vLLM
-paraocr bench -d ./datasets/viedococr_stratified --model lighton-0.8b --managed-vllm --report-json ./bench.json
-
-# Or score an existing `paraocr run` JSONL file offline
-paraocr bench -d ./datasets/viedococr_stratified --predictions ./results.jsonl
-```
-
----
-
-## Python API
-
-```python
-from pathlib import Path
-from paraocr import InferenceConfig, OCRConfig, RenderConfig, run_pipeline
-
-cfg = OCRConfig(
-    input_dir=Path("./my_docs"),
-    output_path=Path("./results.jsonl"),
-    render=RenderConfig(dpi=200, max_image_dim=1540),
-    inference=InferenceConfig(
-        base_url="http://127.0.0.1:8000/v1",
-        model="lighton-0.8b",
-        mode="grounding",
-        concurrency=16,
-    ),
-)
-
-stats = run_pipeline(cfg)
-print(f"Processed {stats.pages_processed} pages at {stats.pages_per_second:.2f} pages/s")
-```
-
----
-
-## Web UI
-
-```bash
-paraocr webui --base-url http://127.0.0.1:8000/v1 --model lighton-0.8b
-```
-
----
-
-## Development & Tests
-
-```bash
-uv pip install -e ".[dev]"
-pytest -v
-ruff check src scripts tests/test_paraocr_v3.py
-```
-
-See [CHANGELOG.md](CHANGELOG.md) for the full v3.0.0 migration summary.
+- **Docker (Windows & Linux — Recommended):** Clone and run `./scripts/start.sh` (Linux/macOS/WSL2) or `.\scripts\start.ps1` (Windows PowerShell) → open `http://localhost:7860`.
+- **Google Colab (Free T4 GPU):** Click **[Open in Colab](https://colab.research.google.com/github/phuocnguyen90/paraOCR/blob/main/paraOCR_WebUI.ipynb)** → select **T4 GPU** → **Runtime → Run all**.
+- **Full Installation, CLI, `llama-server`, Benchmarking & Python API:** See **[docs/QUICKSTART.md](docs/QUICKSTART.md)**.
 
 ## License
 
-MIT License.
+MIT License — see [CHANGELOG.md](CHANGELOG.md) for release history.
